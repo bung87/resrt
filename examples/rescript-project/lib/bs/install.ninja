@@ -15,6 +15,10 @@ o Math.cmi : cp ../bs/src/Math.cmi
 o Math.cmj : cp ../bs/src/Math.cmj
 o Math.cmt : cp ../bs/src/Math.cmt
 o Math.res : cp ../../src/Math.res
+o Bench.cmi : cp ../bs/src/Bench.cmi
+o Bench.cmj : cp ../bs/src/Bench.cmj
+o Bench.cmt : cp ../bs/src/Bench.cmt
+o Bench.res : cp ../../src/Bench.res
 o Hello.cmi : cp ../bs/src/Hello.cmi
 o Hello.cmj : cp ../bs/src/Hello.cmj
 o Hello.cmt : cp ../bs/src/Hello.cmt
@@ -27,6 +31,10 @@ o Int64Test.cmi : cp ../bs/src/Int64Test.cmi
 o Int64Test.cmj : cp ../bs/src/Int64Test.cmj
 o Int64Test.cmt : cp ../bs/src/Int64Test.cmt
 o Int64Test.res : cp ../../src/Int64Test.res
+o BenchLarge.cmi : cp ../bs/src/BenchLarge.cmi
+o BenchLarge.cmj : cp ../bs/src/BenchLarge.cmj
+o BenchLarge.cmt : cp ../bs/src/BenchLarge.cmt
+o BenchLarge.res : cp ../../src/BenchLarge.res
 o OptionResult.cmi : cp ../bs/src/OptionResult.cmi
 o OptionResult.cmj : cp ../bs/src/OptionResult.cmj
 o OptionResult.cmt : cp ../bs/src/OptionResult.cmt
@@ -35,4 +43,4 @@ o ExceptionTest.cmi : cp ../bs/src/ExceptionTest.cmi
 o ExceptionTest.cmj : cp ../bs/src/ExceptionTest.cmj
 o ExceptionTest.cmt : cp ../bs/src/ExceptionTest.cmt
 o ExceptionTest.res : cp ../../src/ExceptionTest.res
-build install.stamp : touch Data.cmi Data.cmj Main.cmi Main.cmj Math.cmi Math.cmj Hello.cmi Hello.cmj Int64Math.cmi Int64Math.cmj Int64Test.cmi Int64Test.cmj OptionResult.cmi OptionResult.cmj ExceptionTest.cmi ExceptionTest.cmj 
+build install.stamp : touch Data.cmi Data.cmj Main.cmi Main.cmj Math.cmi Math.cmj Bench.cmi Bench.cmj Hello.cmi Hello.cmj Int64Math.cmi Int64Math.cmj Int64Test.cmi Int64Test.cmj BenchLarge.cmi BenchLarge.cmj OptionResult.cmi OptionResult.cmj ExceptionTest.cmi ExceptionTest.cmj 

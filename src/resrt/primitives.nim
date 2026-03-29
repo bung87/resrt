@@ -242,6 +242,30 @@ proc installBeltArray*(runtime: Runtime) =
   JSObjectSetProperty(ctx, beltArray, reduceName, cast[JSValueRef](reduceFunc), 0, cast[ptr JSValueRef](nil))
   JSStringRelease(reduceName)
   
+  # Belt.Array.makeBy
+  proc beltArrayMakeBy(ctx: JSContextRef, function: JSObjectRef, thisObject: JSObjectRef,
+                       argCount: csize_t, args: ptr JSValueRef, 
+                       exception: ptr JSValueRef): JSValueRef {.cdecl.} =
+    if argCount < 2:
+      return cast[JSValueRef](JSObjectMakeArray(ctx, 0, cast[ptr JSValueRef](nil), exception))
+    
+    let len = JSValueToNumber(ctx, cast[ptr UncheckedArray[JSValueRef]](args)[0], exception).int
+    let callback = JSValueToObject(ctx, cast[ptr UncheckedArray[JSValueRef]](args)[1], exception)
+    
+    let resultArr = JSObjectMakeArray(ctx, 0, cast[ptr JSValueRef](nil), exception)
+    
+    for i in 0..<len:
+      let idxVal = JSValueMakeNumber(ctx, float64(i))
+      let cbResult = JSObjectCallAsFunction(ctx, callback, cast[JSObjectRef](nil), 1, addr idxVal, exception)
+      JSObjectSetPropertyAtIndex(ctx, resultArr, cuint(i), cbResult, exception)
+    
+    return cast[JSValueRef](resultArr)
+  
+  let makeByName = "makeBy".toJSString
+  let makeByFunc = JSObjectMakeFunctionWithCallback(ctx, makeByName, cast[pointer](beltArrayMakeBy))
+  JSObjectSetProperty(ctx, beltArray, makeByName, cast[JSValueRef](makeByFunc), 0, cast[ptr JSValueRef](nil))
+  JSStringRelease(makeByName)
+  
   runtime.setGlobal("Belt_Array", cast[JSValueRef](beltArray))
 
 # Belt_Int primitives

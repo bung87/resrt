@@ -4,7 +4,7 @@ rule astj
   command = /Users/bung/rescript-works/resrt/examples/rescript-project/node_modules/rescript/darwinarm64/bsc.exe  -bs-v 11.1.4 -uncurried  -absname -bs-ast -o $out $i
 o src/Data.ast : astj ../../src/Data.res
 rule deps
-  command = /Users/bung/rescript-works/resrt/examples/rescript-project/node_modules/rescript/darwinarm64/bsb_helper.exe -hash 5fe037138d462f83779a21ae899f677a $in
+  command = /Users/bung/rescript-works/resrt/examples/rescript-project/node_modules/rescript/darwinarm64/bsb_helper.exe -hash be9b7e6d9824daeef7884566a0948df2 $in
   restat = 1
 o src/Data.d : deps src/Data.ast
 rule mij
@@ -18,6 +18,9 @@ o src/Main.cmj src/Main.cmi ../../src/Main.bs.js : mij src/Main.ast
 o src/Math.ast : astj ../../src/Math.res
 o src/Math.d : deps src/Math.ast
 o src/Math.cmj src/Math.cmi ../../src/Math.bs.js : mij src/Math.ast
+o src/Bench.ast : astj ../../src/Bench.res
+o src/Bench.d : deps src/Bench.ast
+o src/Bench.cmj src/Bench.cmi ../../src/Bench.bs.js : mij src/Bench.ast
 o src/Hello.ast : astj ../../src/Hello.res
 o src/Hello.d : deps src/Hello.ast
 o src/Hello.cmj src/Hello.cmi ../../src/Hello.bs.js : mij src/Hello.ast
@@ -27,6 +30,9 @@ o src/Int64Math.cmj src/Int64Math.cmi ../../src/Int64Math.bs.js : mij src/Int64M
 o src/Int64Test.ast : astj ../../src/Int64Test.res
 o src/Int64Test.d : deps src/Int64Test.ast
 o src/Int64Test.cmj src/Int64Test.cmi ../../src/Int64Test.bs.js : mij src/Int64Test.ast
+o src/BenchLarge.ast : astj ../../src/BenchLarge.res
+o src/BenchLarge.d : deps src/BenchLarge.ast
+o src/BenchLarge.cmj src/BenchLarge.cmi ../../src/BenchLarge.bs.js : mij src/BenchLarge.ast
 o src/OptionResult.ast : astj ../../src/OptionResult.res
 o src/OptionResult.d : deps src/OptionResult.ast
 o src/OptionResult.cmj src/OptionResult.cmi ../../src/OptionResult.bs.js : mij src/OptionResult.ast
