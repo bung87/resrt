@@ -1,6 +1,6 @@
 ## resrt Runtime - High-level Nim API
 
-import std/[strutils, tables, os]
+import std/[strutils, tables, os, strformat]
 import jsc
 
 export jsc
@@ -56,6 +56,50 @@ proc newRuntime*(): Runtime =
   let globalThisName = "globalThis".toJSString
   JSObjectSetProperty(ctx, global, globalThisName, cast[JSValueRef](global), 0, nil)
   JSStringRelease(globalThisName)
+  
+  # Create require() stub
+  proc requireStub(ctx: JSContextRef, function: JSObjectRef, thisObject: JSObjectRef,
+                   argCount: csize_t, args: ptr JSValueRef, 
+                   exception: ptr JSValueRef): JSValueRef {.cdecl.} =
+    ## Stub require() function - returns modules from global or empty object
+    if argCount > 0:
+      let argsArray = cast[ptr UncheckedArray[JSValueRef]](args)
+      let moduleName = JSValueToStringCopy(ctx, argsArray[0], exception)
+      let name = moduleName.toString
+      JSStringRelease(moduleName)
+      
+      # Map rescript stdlib paths to our global module names
+      var globalName = name
+      if name.contains("belt_Array"):
+        globalName = "Belt_Array"
+      elif name.contains("belt_Int"):
+        globalName = "Belt_Int"
+      elif name.contains("caml_obj"):
+        globalName = "Caml_obj"
+      elif name.contains("caml_array"):
+        globalName = "Caml_array"
+      elif name.contains("caml_int32"):
+        globalName = "Caml_int32"
+      
+      # Get global object
+      let globalObj = ctx.JSContextGetGlobalObject()
+      
+      # Try to get from global (primitives install modules there)
+      let nameStr = globalName.toJSString
+      let moduleObj = JSObjectGetProperty(ctx, globalObj, nameStr, exception)
+      JSStringRelease(nameStr)
+      
+      # Check if we got something meaningful
+      if JSValueIsUndefined(ctx, moduleObj) == false and 
+         JSValueIsNull(ctx, moduleObj) == false:
+        return moduleObj
+    
+    return cast[JSValueRef](JSObjectMake(ctx, cast[JSClassRef](nil), nil))
+  
+  let requireName = "require".toJSString
+  let requireFunc = JSObjectMakeFunctionWithCallback(ctx, requireName, cast[pointer](requireStub))
+  JSObjectSetProperty(ctx, global, requireName, cast[JSValueRef](requireFunc), 0, cast[ptr JSValueRef](nil))
+  JSStringRelease(requireName)
 
 proc destroy*(runtime: Runtime) =
   ## Clean up runtime resources

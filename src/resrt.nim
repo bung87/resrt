@@ -17,6 +17,7 @@ proc printUsage() =
   echo &"  {ProgramName} <file.res>      # Compile and run ReScript"
   echo &"  {ProgramName} <file.js>       # Run JavaScript"
   echo &"  {ProgramName} -e <code>       # Execute inline code"
+  echo &"  {ProgramName} build [dir]     # Build ReScript project"
   echo &"  {ProgramName} --version       # Show version"
   echo &"  {ProgramName} --help          # Show this help"
   echo ""
@@ -184,6 +185,20 @@ when isMainModule:
     if installRescript():
       echo "[resrt] ReScript installed successfully"
     else:
+      quit(1)
+  of "build", "b":
+    # Build ReScript project
+    let projectDir = if args.len >= 2: args[1] else: getCurrentDir()
+    if not dirExists(projectDir):
+      printError(&"Directory not found: {projectDir}")
+      quit(1)
+    
+    let result = compileProject(projectDir)
+    if result.success:
+      echo "[resrt] Build successful"
+      quit(0)
+    else:
+      printError(&"Build failed:\n{result.errorMessage}")
       quit(1)
   else:
     # Check if it's a directory (project)
