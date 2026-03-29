@@ -1,0 +1,26 @@
+rescript = 1
+rule cp
+  command = cp $i $out
+rule touch
+ command = touch $out
+o Data.cmi : cp ../bs/src/Data.cmi
+o Data.cmj : cp ../bs/src/Data.cmj
+o Data.cmt : cp ../bs/src/Data.cmt
+o Data.res : cp ../../src/Data.res
+o Main.cmi : cp ../bs/src/Main.cmi
+o Main.cmj : cp ../bs/src/Main.cmj
+o Main.cmt : cp ../bs/src/Main.cmt
+o Main.res : cp ../../src/Main.res
+o Math.cmi : cp ../bs/src/Math.cmi
+o Math.cmj : cp ../bs/src/Math.cmj
+o Math.cmt : cp ../bs/src/Math.cmt
+o Math.res : cp ../../src/Math.res
+o Hello.cmi : cp ../bs/src/Hello.cmi
+o Hello.cmj : cp ../bs/src/Hello.cmj
+o Hello.cmt : cp ../bs/src/Hello.cmt
+o Hello.res : cp ../../src/Hello.res
+o OptionResult.cmi : cp ../bs/src/OptionResult.cmi
+o OptionResult.cmj : cp ../bs/src/OptionResult.cmj
+o OptionResult.cmt : cp ../bs/src/OptionResult.cmt
+o OptionResult.res : cp ../../src/OptionResult.res
+build install.stamp : touch Data.cmi Data.cmj Main.cmi Main.cmj Math.cmi Math.cmj Hello.cmi Hello.cmj OptionResult.cmi OptionResult.cmj 

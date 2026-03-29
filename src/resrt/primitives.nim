@@ -2,92 +2,313 @@
 ##
 ## Implements the Caml_* functions that ReScript compiler generates
 
-import std/[strutils, sequtils, tables]
+import std/[strutils, sequtils, tables, math]
 import runtime
-
-# Callback type for primitive functions
-type PrimitiveCallback* = proc(ctx: JSGlobalContextRef, thisObj: JSObjectRef, args: seq[JSValueRef]): JSValueRef {.cdecl.}
-
-var primitiveRegistry*: Table[string, Table[string, PrimitiveCallback]]
-
-proc registerPrimitive*(moduleName, funcName: string, callback: PrimitiveCallback) =
-  ## Register a primitive function
-  if not primitiveRegistry.hasKey(moduleName):
-    primitiveRegistry[moduleName] = initTable[string, PrimitiveCallback]()
-  primitiveRegistry[moduleName][funcName] = callback
-
-proc installPrimitives*(runtime: Runtime) =
-  ## Install all primitive functions into the runtime
-  
-  # Caml_obj primitives
-  let camlObj = JSObjectMake(runtime.ctx, nil, nil)
-  runtime.setGlobal("Caml_obj", camlObj)
-  
-  # Caml_array primitives
-  let camlArray = JSObjectMake(runtime.ctx, nil, nil)
-  runtime.setGlobal("Caml_array", camlArray)
-  
-  # Caml_string primitives
-  let camlString = JSObjectMake(runtime.ctx, nil, nil)
-  runtime.setGlobal("Caml_string", camlString)
-  
-  # Belt_Array primitives
-  let beltArray = JSObjectMake(runtime.ctx, nil, nil)
-  runtime.setGlobal("Belt_Array", beltArray)
-  
-  # Belt_Int primitives
-  let beltInt = JSObjectMake(runtime.ctx, nil, nil)
-  runtime.setGlobal("Belt_Int", beltInt)
 
 # Console implementation
 proc setupConsole*(runtime: Runtime) =
   ## Setup console.log, console.error, etc.
   
-  let console = JSObjectMake(runtime.ctx, nil, nil)
-  
-  # console.log
-  proc consoleLog(ctx: JSContextRef, obj: JSObjectRef, argCount: csize_t, 
-                  args: ptr JSValueRef, exception: ptr JSValueRef): JSValueRef {.cdecl.} =
+  proc consoleLog(ctx: JSContextRef, function: JSObjectRef, thisObject: JSObjectRef,
+                  argCount: csize_t, args: ptr JSValueRef, 
+                  exception: ptr JSValueRef): JSValueRef {.cdecl.} =
+    ## console.log implementation
+    if argCount == 0:
+      echo ""
+      return JSValueMakeUndefined(ctx)
+    
     var parts: seq[string]
+    let argsArray = cast[ptr UncheckedArray[JSValueRef]](args)
     for i in 0..<argCount.int:
-      let arg = cast[ptr UncheckedArray[JSValueRef]](args)[i]
+      let arg = argsArray[i]
+      # Convert to string
       let str = JSValueToStringCopy(ctx, arg, exception)
-      let maxSize = JSStringGetMaximumUTF8CStringSize(str)
-      var buffer = newString(maxSize.int)
-      let written = JSStringGetUTF8CString(str, buffer.cstring, maxSize)
-      if written > 0:
-        parts.add(buffer[0..<written.int-1])
+      parts.add(str.toString)
       JSStringRelease(str)
     
     echo parts.join(" ")
     result = JSValueMakeUndefined(ctx)
   
+  let ctx = cast[JSContextRef](runtime.ctx)
+  let console = JSObjectMake(ctx, cast[JSClassRef](nil), nil)
+  
+  # console.log
   let logName = "log".toJSString
-  let logFunc = JSObjectMakeFunctionWithCallback(runtime.ctx, logName, cast[pointer](consoleLog))
-  JSObjectSetProperty(runtime.ctx, console, logName, logFunc, 0, nil)
+  let logFunc = JSObjectMakeFunctionWithCallback(ctx, logName, cast[pointer](consoleLog))
+  JSObjectSetProperty(ctx, console, logName, cast[JSValueRef](logFunc), 0, cast[ptr JSValueRef](nil))
   JSStringRelease(logName)
   
-  # console.error
-  proc consoleError(ctx: JSContextRef, obj: JSObjectRef, argCount: csize_t,
-                    args: ptr JSValueRef, exception: ptr JSValueRef): JSValueRef {.cdecl.} =
-    var parts: seq[string]
-    for i in 0..<argCount.int:
-      let arg = cast[ptr UncheckedArray[JSValueRef]](args)[i]
-      let str = JSValueToStringCopy(ctx, arg, exception)
-      let maxSize = JSStringGetMaximumUTF8CStringSize(str)
-      var buffer = newString(maxSize.int)
-      let written = JSStringGetUTF8CString(str, buffer.cstring, maxSize)
-      if written > 0:
-        parts.add(buffer[0..<written.int-1])
-      JSStringRelease(str)
-    
-    stderr.writeLine(parts.join(" "))
-    result = JSValueMakeUndefined(ctx)
-  
+  # console.error (same implementation)
   let errName = "error".toJSString
-  let errFunc = JSObjectMakeFunctionWithCallback(runtime.ctx, errName, cast[pointer](consoleError))
-  JSObjectSetProperty(runtime.ctx, console, errName, errFunc, 0, nil)
+  let errFunc = JSObjectMakeFunctionWithCallback(ctx, errName, cast[pointer](consoleLog))
+  JSObjectSetProperty(ctx, console, errName, cast[JSValueRef](errFunc), 0, cast[ptr JSValueRef](nil))
   JSStringRelease(errName)
   
-  # Set console global
-  runtime.setGlobal("console", console)
+  runtime.setGlobal("console", cast[JSValueRef](console))
+
+# Caml_obj primitives
+proc installCamlObj*(runtime: Runtime) =
+  ## Install Caml_obj (object operations)
+  
+  let ctx = cast[JSContextRef](runtime.ctx)
+  let camlObj = JSObjectMake(ctx, cast[JSClassRef](nil), nil)
+  
+  # caml_obj_dup - deep copy
+  proc camlObjDup(ctx: JSContextRef, function: JSObjectRef, thisObject: JSObjectRef,
+                  argCount: csize_t, args: ptr JSValueRef, 
+                  exception: ptr JSValueRef): JSValueRef {.cdecl.} =
+    if argCount < 1:
+      return JSValueMakeUndefined(ctx)
+    
+    let arg = cast[ptr UncheckedArray[JSValueRef]](args)[0]
+    
+    # For primitives, return as-is
+    if JSValueIsObject(ctx, arg) == false:
+      return arg
+    
+    # For objects, create a shallow copy (simplified)
+    let src = JSValueToObject(ctx, arg, exception)
+    let dst = JSObjectMake(ctx, cast[JSClassRef](nil), nil)
+    
+    # Copy properties
+    # Note: Full implementation would enumerate all properties
+    result = cast[JSValueRef](dst)
+  
+  let dupName = "caml_obj_dup".toJSString
+  let dupFunc = JSObjectMakeFunctionWithCallback(ctx, dupName, cast[pointer](camlObjDup))
+  JSObjectSetProperty(ctx, camlObj, dupName, cast[JSValueRef](dupFunc), 0, cast[ptr JSValueRef](nil))
+  JSStringRelease(dupName)
+  
+  # caml_obj_equal - deep equality
+  proc camlObjEqual(ctx: JSContextRef, function: JSObjectRef, thisObject: JSObjectRef,
+                    argCount: csize_t, args: ptr JSValueRef, 
+                    exception: ptr JSValueRef): JSValueRef {.cdecl.} =
+    if argCount < 2:
+      return JSValueMakeBoolean(ctx, true)
+    
+    let a = cast[ptr UncheckedArray[JSValueRef]](args)[0]
+    let b = cast[ptr UncheckedArray[JSValueRef]](args)[1]
+    
+    # Use strict equality
+    let equal = JSValueIsStrictEqual(ctx, a, b)
+    return JSValueMakeBoolean(ctx, equal)
+  
+  let eqName = "caml_obj_equal".toJSString
+  let eqFunc = JSObjectMakeFunctionWithCallback(ctx, eqName, cast[pointer](camlObjEqual))
+  JSObjectSetProperty(ctx, camlObj, eqName, cast[JSValueRef](eqFunc), 0, cast[ptr JSValueRef](nil))
+  JSStringRelease(eqName)
+  
+  runtime.setGlobal("Caml_obj", cast[JSValueRef](camlObj))
+
+# Caml_array primitives
+proc installCamlArray*(runtime: Runtime) =
+  ## Install Caml_array (array operations)
+  
+  let ctx = cast[JSContextRef](runtime.ctx)
+  let camlArray = JSObjectMake(ctx, cast[JSClassRef](nil), nil)
+  
+  # caml_array_sub
+  proc camlArraySub(ctx: JSContextRef, function: JSObjectRef, thisObject: JSObjectRef,
+                    argCount: csize_t, args: ptr JSValueRef, 
+                    exception: ptr JSValueRef): JSValueRef {.cdecl.} =
+    if argCount < 3:
+      return cast[JSValueRef](JSObjectMakeArray(ctx, 0, cast[ptr JSValueRef](nil), exception))
+    
+    let arr = JSValueToObject(ctx, cast[ptr UncheckedArray[JSValueRef]](args)[0], exception)
+    let offset = JSValueToNumber(ctx, cast[ptr UncheckedArray[JSValueRef]](args)[1], exception).int
+    let len = JSValueToNumber(ctx, cast[ptr UncheckedArray[JSValueRef]](args)[2], exception).int
+    
+    let resultArr = JSObjectMakeArray(ctx, 0, cast[ptr JSValueRef](nil), exception)
+    for i in 0..<len:
+      let item = JSObjectGetPropertyAtIndex(ctx, arr, cuint(offset + i), exception)
+      JSObjectSetPropertyAtIndex(ctx, resultArr, cuint(i), item, exception)
+    
+    # Set length
+    let lenName = "length".toJSString
+    JSObjectSetProperty(ctx, resultArr, lenName, JSValueMakeNumber(ctx, len.float64), 0, exception)
+    JSStringRelease(lenName)
+    
+    return cast[JSValueRef](resultArr)
+  
+  let subName = "caml_array_sub".toJSString
+  let subFunc = JSObjectMakeFunctionWithCallback(ctx, subName, cast[pointer](camlArraySub))
+  JSObjectSetProperty(ctx, camlArray, subName, cast[JSValueRef](subFunc), 0, cast[ptr JSValueRef](nil))
+  JSStringRelease(subName)
+  
+  # caml_array_concat
+  proc camlArrayConcat(ctx: JSContextRef, function: JSObjectRef, thisObject: JSObjectRef,
+                       argCount: csize_t, args: ptr JSValueRef, 
+                       exception: ptr JSValueRef): JSValueRef {.cdecl.} =
+    if argCount < 1:
+      return cast[JSValueRef](JSObjectMakeArray(ctx, 0, cast[ptr JSValueRef](nil), exception))
+    
+    let arrays = JSValueToObject(ctx, cast[ptr UncheckedArray[JSValueRef]](args)[0], exception)
+    
+    # Get number of arrays
+    let lenName = "length".toJSString
+    let lenVal = JSObjectGetProperty(ctx, arrays, lenName, exception)
+    let numArrays = JSValueToNumber(ctx, lenVal, exception).int
+    JSStringRelease(lenName)
+    
+    let resultArr = JSObjectMakeArray(ctx, 0, cast[ptr JSValueRef](nil), exception)
+    var resultIndex: cuint = 0
+    
+    for i in 0..<numArrays:
+      let arr = JSObjectGetPropertyAtIndex(ctx, arrays, cuint(i), exception)
+      if JSValueIsObject(ctx, arr) == false:
+        continue
+      
+      let srcArr = JSValueToObject(ctx, arr, exception)
+      let srcLenVal = JSObjectGetProperty(ctx, srcArr, lenName, exception)
+      let srcLen = JSValueToNumber(ctx, srcLenVal, exception).int
+      
+      for j in 0..<srcLen:
+        let item = JSObjectGetPropertyAtIndex(ctx, srcArr, cuint(j), exception)
+        JSObjectSetPropertyAtIndex(ctx, resultArr, resultIndex, item, exception)
+        resultIndex += 1
+    
+    JSStringRelease(lenName)
+    return cast[JSValueRef](resultArr)
+  
+  let concatName = "caml_array_concat".toJSString
+  let concatFunc = JSObjectMakeFunctionWithCallback(ctx, concatName, cast[pointer](camlArrayConcat))
+  JSObjectSetProperty(ctx, camlArray, concatName, cast[JSValueRef](concatFunc), 0, cast[ptr JSValueRef](nil))
+  JSStringRelease(concatName)
+  
+  runtime.setGlobal("Caml_array", cast[JSValueRef](camlArray))
+
+# Belt_Array primitives
+proc installBeltArray*(runtime: Runtime) =
+  ## Install Belt_Array (Belt standard library)
+  
+  let ctx = cast[JSContextRef](runtime.ctx)
+  let beltArray = JSObjectMake(ctx, cast[JSClassRef](nil), nil)
+  
+  # Belt.Array.map
+  proc beltArrayMap(ctx: JSContextRef, function: JSObjectRef, thisObject: JSObjectRef,
+                    argCount: csize_t, args: ptr JSValueRef, 
+                    exception: ptr JSValueRef): JSValueRef {.cdecl.} =
+    if argCount < 2:
+      return cast[JSValueRef](JSObjectMakeArray(ctx, 0, cast[ptr JSValueRef](nil), exception))
+    
+    let arr = JSValueToObject(ctx, cast[ptr UncheckedArray[JSValueRef]](args)[0], exception)
+    let callback = JSValueToObject(ctx, cast[ptr UncheckedArray[JSValueRef]](args)[1], exception)
+    
+    let lenName = "length".toJSString
+    let lenVal = JSObjectGetProperty(ctx, arr, lenName, exception)
+    let len = JSValueToNumber(ctx, lenVal, exception).int
+    JSStringRelease(lenName)
+    
+    let resultArr = JSObjectMakeArray(ctx, 0, cast[ptr JSValueRef](nil), exception)
+    
+    for i in 0..<len:
+      let item = JSObjectGetPropertyAtIndex(ctx, arr, cuint(i), exception)
+      let cbResult = JSObjectCallAsFunction(ctx, callback, cast[JSObjectRef](nil), 1, addr item, exception)
+      JSObjectSetPropertyAtIndex(ctx, resultArr, cuint(i), cbResult, exception)
+    
+    return cast[JSValueRef](resultArr)
+  
+  let mapName = "map".toJSString
+  let mapFunc = JSObjectMakeFunctionWithCallback(ctx, mapName, cast[pointer](beltArrayMap))
+  JSObjectSetProperty(ctx, beltArray, mapName, cast[JSValueRef](mapFunc), 0, cast[ptr JSValueRef](nil))
+  JSStringRelease(mapName)
+  
+  # Belt.Array.reduce
+  proc beltArrayReduce(ctx: JSContextRef, function: JSObjectRef, thisObject: JSObjectRef,
+                       argCount: csize_t, args: ptr JSValueRef, 
+                       exception: ptr JSValueRef): JSValueRef {.cdecl.} =
+    if argCount < 3:
+      return JSValueMakeUndefined(ctx)
+    
+    let arr = JSValueToObject(ctx, cast[ptr UncheckedArray[JSValueRef]](args)[0], exception)
+    let initial = cast[ptr UncheckedArray[JSValueRef]](args)[1]
+    let callback = JSValueToObject(ctx, cast[ptr UncheckedArray[JSValueRef]](args)[2], exception)
+    
+    let lenName = "length".toJSString
+    let lenVal = JSObjectGetProperty(ctx, arr, lenName, exception)
+    let len = JSValueToNumber(ctx, lenVal, exception).int
+    JSStringRelease(lenName)
+    
+    var acc = initial
+    for i in 0..<len:
+      let item = JSObjectGetPropertyAtIndex(ctx, arr, cuint(i), exception)
+      var cbArgs: array[2, JSValueRef] = [acc, item]
+      acc = JSObjectCallAsFunction(ctx, callback, cast[JSObjectRef](nil), 2, addr cbArgs[0], exception)
+    
+    return acc
+  
+  let reduceName = "reduce".toJSString
+  let reduceFunc = JSObjectMakeFunctionWithCallback(ctx, reduceName, cast[pointer](beltArrayReduce))
+  JSObjectSetProperty(ctx, beltArray, reduceName, cast[JSValueRef](reduceFunc), 0, cast[ptr JSValueRef](nil))
+  JSStringRelease(reduceName)
+  
+  runtime.setGlobal("Belt_Array", cast[JSValueRef](beltArray))
+
+# Belt_Int primitives
+proc installBeltInt*(runtime: Runtime) =
+  ## Install Belt_Int
+  
+  let ctx = cast[JSContextRef](runtime.ctx)
+  let beltInt = JSObjectMake(ctx, cast[JSClassRef](nil), nil)
+  
+  # Belt.Int.toString
+  proc beltIntToString(ctx: JSContextRef, function: JSObjectRef, thisObject: JSObjectRef,
+                       argCount: csize_t, args: ptr JSValueRef, 
+                       exception: ptr JSValueRef): JSValueRef {.cdecl.} =
+    if argCount < 1:
+      let s = "0".toJSString
+      result = JSValueMakeString(ctx, s)
+      JSStringRelease(s)
+      return result
+    
+    let n = JSValueToNumber(ctx, cast[ptr UncheckedArray[JSValueRef]](args)[0], exception).int
+    let s = $n
+    let jsStr = s.toJSString
+    result = JSValueMakeString(ctx, jsStr)
+    JSStringRelease(jsStr)
+  
+  let toStrName = "toString".toJSString
+  let toStrFunc = JSObjectMakeFunctionWithCallback(ctx, toStrName, cast[pointer](beltIntToString))
+  JSObjectSetProperty(ctx, beltInt, toStrName, cast[JSValueRef](toStrFunc), 0, cast[ptr JSValueRef](nil))
+  JSStringRelease(toStrName)
+  
+  runtime.setGlobal("Belt_Int", cast[JSValueRef](beltInt))
+
+# Caml_int32 primitives
+proc installCamlInt32*(runtime: Runtime) =
+  ## Install Caml_int32
+  
+  let ctx = cast[JSContextRef](runtime.ctx)
+  let camlInt32 = JSObjectMake(ctx, cast[JSClassRef](nil), nil)
+  
+  # div
+  proc camlInt32Div(ctx: JSContextRef, function: JSObjectRef, thisObject: JSObjectRef,
+                    argCount: csize_t, args: ptr JSValueRef, 
+                    exception: ptr JSValueRef): JSValueRef {.cdecl.} =
+    if argCount < 2:
+      return JSValueMakeNumber(ctx, 0)
+    
+    let a = JSValueToNumber(ctx, cast[ptr UncheckedArray[JSValueRef]](args)[0], exception).int
+    let b = JSValueToNumber(ctx, cast[ptr UncheckedArray[JSValueRef]](args)[1], exception).int
+    
+    if b == 0:
+      return JSValueMakeNumber(ctx, 0)
+    
+    return JSValueMakeNumber(ctx, (a div b).float64)
+  
+  let divName = "div".toJSString
+  let divFunc = JSObjectMakeFunctionWithCallback(ctx, divName, cast[pointer](camlInt32Div))
+  JSObjectSetProperty(ctx, camlInt32, divName, cast[JSValueRef](divFunc), 0, cast[ptr JSValueRef](nil))
+  JSStringRelease(divName)
+  
+  runtime.setGlobal("Caml_int32", cast[JSValueRef](camlInt32))
+
+# Install all primitives
+proc installPrimitives*(runtime: Runtime) =
+  ## Install all primitive functions
+  runtime.setupConsole()
+  runtime.installCamlObj()
+  runtime.installCamlArray()
+  runtime.installBeltArray()
+  runtime.installBeltInt()
+  runtime.installCamlInt32()

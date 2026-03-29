@@ -1,0 +1,26 @@
+rescript = 1
+g_finger := /Users/bung/rescript-works/resrt/examples/rescript-project/node_modules/@rescript/core/lib/ocaml/install.stamp
+rule astj
+  command = /Users/bung/rescript-works/resrt/examples/rescript-project/node_modules/rescript/darwinarm64/bsc.exe  -bs-v 11.1.4 -uncurried  -absname -bs-ast -o $out $i
+o src/Data.ast : astj ../../src/Data.res
+rule deps
+  command = /Users/bung/rescript-works/resrt/examples/rescript-project/node_modules/rescript/darwinarm64/bsb_helper.exe -hash bfd8edf6bae7bba466a4dd7a1dbc6a35 $in
+  restat = 1
+o src/Data.d : deps src/Data.ast
+rule mij
+  command = /Users/bung/rescript-works/resrt/examples/rescript-project/node_modules/rescript/darwinarm64/bsc.exe -I src -I /Users/bung/rescript-works/resrt/examples/rescript-project/node_modules/@rescript/core/lib/ocaml   -uncurried -bs-package-name rescript-project -bs-package-output commonjs:$in_d:.bs.js -bs-v $g_finger $i
+  dyndep = 1
+  restat = 1
+o src/Data.cmj src/Data.cmi ../../src/Data.bs.js : mij src/Data.ast
+o src/Main.ast : astj ../../src/Main.res
+o src/Main.d : deps src/Main.ast
+o src/Main.cmj src/Main.cmi ../../src/Main.bs.js : mij src/Main.ast
+o src/Math.ast : astj ../../src/Math.res
+o src/Math.d : deps src/Math.ast
+o src/Math.cmj src/Math.cmi ../../src/Math.bs.js : mij src/Math.ast
+o src/Hello.ast : astj ../../src/Hello.res
+o src/Hello.d : deps src/Hello.ast
+o src/Hello.cmj src/Hello.cmi ../../src/Hello.bs.js : mij src/Hello.ast
+o src/OptionResult.ast : astj ../../src/OptionResult.res
+o src/OptionResult.d : deps src/OptionResult.ast
+o src/OptionResult.cmj src/OptionResult.cmi ../../src/OptionResult.bs.js : mij src/OptionResult.ast

@@ -4,10 +4,10 @@
 ## JavaScriptCore instead of V8/Node.js.
 
 import std/[os, strutils, strformat]
-import resrt/[runtime, primitives]
+import resrt/[runtime, primitives, fs, http, compiler]
 
 const 
-  Version = "0.2.0-nim"
+  Version = "0.3.0-nim"
   ProgramName = "resrt"
 
 proc printUsage() =
@@ -19,6 +19,10 @@ proc printUsage() =
   echo &"  {ProgramName} -e <code>       # Execute inline code"
   echo &"  {ProgramName} --version       # Show version"
   echo &"  {ProgramName} --help          # Show this help"
+  echo ""
+  echo "Environment variables:"
+  echo "  RESCRIPT_CMD    Path to rescript compiler"
+  echo "  RESRT_DEBUG     Enable debug output (set to 1)"
 
 proc printVersion() =
   echo &"{ProgramName} v{Version}"
@@ -27,70 +31,131 @@ proc printVersion() =
   echo "A lightweight backend runtime for ReScript"
   echo "Written in Nim"
 
-proc runFile(filepath: string) =
+proc printError(msg: string) =
+  stderr.writeLine &"[resrt] Error: {msg}"
+
+proc runFile(filepath: string, debug: bool = false) =
   ## Run a .res or .js file
   if not fileExists(filepath):
-    stderr.writeLine &"Error: File not found: {filepath}"
+    printError(&"File not found: {filepath}")
     quit(1)
   
   let ext = filepath.splitFile().ext.toLowerAscii()
   
   case ext:
   of ".res":
-    echo &"[resrt] Compiling {filepath}..."
-    echo "ReScript compilation not yet implemented in Nim version"
-    echo "Please compile manually: npx rescript build"
+    # Handle ReScript file - compile if needed
+    let (success, jsPath, message) = handleResFile(filepath)
     
-    # For now, try to run the compiled version
-    let compiledPath = filepath.changeFileExt(".bs.js")
-    if fileExists(compiledPath):
-      echo &"[resrt] Running compiled {compiledPath}..."
-      runFile(compiledPath)
-    else:
-      stderr.writeLine &"Error: Compiled file not found: {compiledPath}"
+    if not success:
+      printError(message)
       quit(1)
+    
+    if debug:
+      echo &"[resrt] {message}"
+    
+    # Run the compiled JS
+    runFile(jsPath, debug)
       
-  of ".js", ".mjs":
-    echo &"[resrt] Running {filepath}..."
+  of ".js", ".mjs", ".bs.js":
+    if debug:
+      echo &"[resrt] Running {filepath}..."
     
     # Create runtime
     var rt = newRuntime()
     defer: rt.destroy()
     
-    # Setup primitives and console
+    # Setup all modules
     rt.installPrimitives()
-    rt.setupConsole()
+    rt.installFsModule()
+    rt.installHttpModule()
     
     # Read and execute file
-    let code = readFile(filepath)
-    discard rt.execute(code, filepath)
+    try:
+      let code = readFile(filepath)
+      discard rt.execute(code, filepath)
+    except RuntimeError as e:
+      printError(e.msg)
+      quit(1)
     
   else:
-    stderr.writeLine &"Error: Unknown file type: {ext}"
-    stderr.writeLine "Supported: .res, .js, .mjs"
+    printError(&"Unknown file type: {ext}")
+    stderr.writeLine "Supported: .res, .js, .mjs, .bs.js"
     quit(1)
 
-proc runInline(code: string) =
+proc runInline(code: string, debug: bool = false) =
   ## Execute inline JavaScript code
-  echo &"[resrt] Executing inline code..."
+  if debug:
+    echo &"[resrt] Executing inline code..."
   
   # Create runtime
   var rt = newRuntime()
   defer: rt.destroy()
   
-  # Setup primitives and console
+  # Setup modules
   rt.installPrimitives()
-  rt.setupConsole()
+  rt.installFsModule()
+  rt.installHttpModule()
   
   # Execute code
-  let result = rt.execute(code, "<inline>")
+  try:
+    let result = rt.execute(code, "<inline>")
+    
+    # Print result if not undefined
+    if not rt.isUndefined(result):
+      echo rt.toStr(result)
+  except RuntimeError as e:
+    printError(e.msg)
+    quit(1)
+
+proc runProject(projectDir: string, mainFile: string = "", debug: bool = false) =
+  ## Run a ReScript project
+  if not dirExists(projectDir):
+    printError(&"Directory not found: {projectDir}")
+    quit(1)
   
-  # Print result if not undefined
-  if not rt.isUndefined(result):
-    echo "Result: ", rt.toStr(result)
+  # Check for rescript.json
+  let configFile = if fileExists(projectDir / "rescript.json"): 
+                     projectDir / "rescript.json"
+                   elif fileExists(projectDir / "bsconfig.json"):
+                     projectDir / "bsconfig.json"
+                   else:
+                     ""
+  
+  if configFile == "":
+    printError(&"No rescript.json or bsconfig.json found in {projectDir}")
+    quit(1)
+  
+  # Compile project
+  let config = CompilerConfig(useCache: true)
+  let result = compileProject(projectDir, config)
+  
+  if not result.success:
+    printError(&"Compilation failed:\n{result.errorMessage}")
+    quit(1)
+  
+  # Find main file to run
+  var targetFile = mainFile
+  if targetFile == "":
+    # Try to find Main.bs.js or index.bs.js
+    let possibleMains = @["Main.bs.js", "main.bs.js", "Index.bs.js", "index.bs.js"]
+    for main in possibleMains:
+      let mainPath = projectDir / "src" / main
+      if fileExists(mainPath):
+        targetFile = mainPath
+        break
+  
+  if targetFile == "":
+    printError("Could not determine main file to run")
+    stderr.writeLine "Please specify a file or ensure Main.bs.js exists"
+    quit(1)
+  
+  # Run the file
+  runFile(targetFile, debug)
 
 when isMainModule:
   let args = commandLineParams()
+  let debug = getEnv("RESRT_DEBUG", "0") == "1"
   
   if args.len == 0:
     printUsage()
@@ -105,9 +170,25 @@ when isMainModule:
     printUsage()
   of "-e":
     if args.len < 2:
-      stderr.writeLine "Error: -e requires code argument"
+      printError("-e requires code argument")
       quit(1)
-    runInline(args[1])
+    runInline(args[1], debug)
+  of "--project", "-p":
+    if args.len < 2:
+      printError("--project requires directory argument")
+      quit(1)
+    let mainFile = if args.len >= 3: args[2] else: ""
+    runProject(args[1], mainFile, debug)
+  of "install-rescript":
+    # Hidden command to install ReScript
+    if installRescript():
+      echo "[resrt] ReScript installed successfully"
+    else:
+      quit(1)
   else:
-    # Assume it's a file
-    runFile(first)
+    # Check if it's a directory (project)
+    if dirExists(first):
+      runProject(first, "", debug)
+    else:
+      # Assume it's a file
+      runFile(first, debug)

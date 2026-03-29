@@ -30,30 +30,31 @@ proc toJSString*(s: string): JSStringRef =
 proc newRuntime*(): Runtime =
   ## Create a new resrt runtime instance
   result.group = JSContextGroupCreate()
-  result.ctx = JSGlobalContextCreateInGroup(result.group, nil)
+  result.ctx = JSGlobalContextCreateInGroup(result.group, cast[JSClassRef](nil))
   result.globals = initTable[string, JSValueRef]()
   
   # Setup global objects (exports, module, console)
-  let global = result.ctx.JSContextGetGlobalObject()
+  let ctx = cast[JSContextRef](result.ctx)
+  let global = ctx.JSContextGetGlobalObject()
   
   # Create exports object
-  let exports = JSObjectMake(result.ctx, nil, nil)
+  let exports = JSObjectMake(ctx, cast[JSClassRef](nil), nil)
   let exportsName = "exports".toJSString
-  JSObjectSetProperty(result.ctx, global, exportsName, exports, 0, nil)
+  JSObjectSetProperty(ctx, global, exportsName, cast[JSValueRef](exports), 0, nil)
   JSStringRelease(exportsName)
   
   # Create module.exports
-  let moduleObj = JSObjectMake(result.ctx, nil, nil)
+  let moduleObj = JSObjectMake(ctx, cast[JSClassRef](nil), nil)
   let moduleName = "module".toJSString
   let exportsName2 = "exports".toJSString
-  JSObjectSetProperty(result.ctx, moduleObj, exportsName2, exports, 0, nil)
-  JSObjectSetProperty(result.ctx, global, moduleName, moduleObj, 0, nil)
+  JSObjectSetProperty(ctx, moduleObj, exportsName2, cast[JSValueRef](exports), 0, nil)
+  JSObjectSetProperty(ctx, global, moduleName, cast[JSValueRef](moduleObj), 0, nil)
   JSStringRelease(moduleName)
   JSStringRelease(exportsName2)
   
   # Create globalThis
   let globalThisName = "globalThis".toJSString
-  JSObjectSetProperty(result.ctx, global, globalThisName, global, 0, nil)
+  JSObjectSetProperty(ctx, global, globalThisName, cast[JSValueRef](global), 0, nil)
   JSStringRelease(globalThisName)
 
 proc destroy*(runtime: Runtime) =
@@ -63,86 +64,102 @@ proc destroy*(runtime: Runtime) =
 
 proc execute*(runtime: Runtime, code: string, sourceUrl: string = "<main>"): JSValueRef =
   ## Execute JavaScript code and return the result
-  var exception: JSValueRef = nil
+  var exception: JSValueRef = cast[JSValueRef](nil)
+  let ctx = cast[JSContextRef](runtime.ctx)
   
   let script = code.toJSString
   let source = sourceUrl.toJSString
   
-  result = JSEvaluateScript(runtime.ctx, script, nil, source, 1, addr exception)
+  result = JSEvaluateScript(ctx, script, cast[JSObjectRef](nil), source, 1, addr exception)
   
   JSStringRelease(script)
   JSStringRelease(source)
   
-  if exception != nil:
-    let msg = JSValueToStringCopy(runtime.ctx, exception, nil)
+  if cast[pointer](exception) != nil:
+    let msg = JSValueToStringCopy(ctx, exception, cast[ptr JSValueRef](nil))
     let errorMsg = msg.toString
     JSStringRelease(msg)
     raise newException(RuntimeError, "JavaScript Error: " & errorMsg)
 
 proc setGlobal*(runtime: Runtime, name: string, value: JSValueRef) =
   ## Set a global variable
-  let global = runtime.ctx.JSContextGetGlobalObject()
+  let ctx = cast[JSContextRef](runtime.ctx)
+  let global = ctx.JSContextGetGlobalObject()
   let nameStr = name.toJSString
-  JSObjectSetProperty(runtime.ctx, global, nameStr, value, 0, nil)
+  JSObjectSetProperty(ctx, global, nameStr, value, 0, cast[ptr JSValueRef](nil))
   JSStringRelease(nameStr)
 
 proc getGlobal*(runtime: Runtime, name: string): JSValueRef =
   ## Get a global variable
-  let global = runtime.ctx.JSContextGetGlobalObject()
+  let ctx = cast[JSContextRef](runtime.ctx)
+  let global = ctx.JSContextGetGlobalObject()
   let nameStr = name.toJSString
-  result = JSObjectGetProperty(runtime.ctx, global, nameStr, nil)
+  result = JSObjectGetProperty(ctx, global, nameStr, cast[ptr JSValueRef](nil))
   JSStringRelease(nameStr)
 
 # Value conversion helpers
 proc toJSValue*(runtime: Runtime, n: int): JSValueRef =
   ## Convert Nim int to JS value
-  JSValueMakeNumber(runtime.ctx, n.float64)
+  let ctx = cast[JSContextRef](runtime.ctx)
+  JSValueMakeNumber(ctx, n.float64)
 
 proc toJSValue*(runtime: Runtime, n: float64): JSValueRef =
   ## Convert Nim float to JS value
-  JSValueMakeNumber(runtime.ctx, n)
+  let ctx = cast[JSContextRef](runtime.ctx)
+  JSValueMakeNumber(ctx, n)
 
 proc toJSValue*(runtime: Runtime, s: string): JSValueRef =
   ## Convert Nim string to JS value
+  let ctx = cast[JSContextRef](runtime.ctx)
   let str = s.toJSString
-  result = JSValueMakeString(runtime.ctx, str)
+  result = JSValueMakeString(ctx, str)
   JSStringRelease(str)
 
 proc toJSValue*(runtime: Runtime, b: bool): JSValueRef =
   ## Convert Nim bool to JS value
-  JSValueMakeBoolean(runtime.ctx, b)
+  let ctx = cast[JSContextRef](runtime.ctx)
+  JSValueMakeBoolean(ctx, b)
 
 proc toInt*(runtime: Runtime, value: JSValueRef): int =
   ## Convert JS value to Nim int
-  var exception: JSValueRef = nil
-  result = JSValueToNumber(runtime.ctx, value, addr exception).int
+  let ctx = cast[JSContextRef](runtime.ctx)
+  var exception: JSValueRef = cast[JSValueRef](nil)
+  result = JSValueToNumber(ctx, value, addr exception).int
 
 proc toFloat*(runtime: Runtime, value: JSValueRef): float64 =
   ## Convert JS value to Nim float
-  var exception: JSValueRef = nil
-  result = JSValueToNumber(runtime.ctx, value, addr exception)
+  let ctx = cast[JSContextRef](runtime.ctx)
+  var exception: JSValueRef = cast[JSValueRef](nil)
+  result = JSValueToNumber(ctx, value, addr exception)
 
 proc toStr*(runtime: Runtime, value: JSValueRef): string =
   ## Convert JS value to Nim string
-  var exception: JSValueRef = nil
-  let str = JSValueToStringCopy(runtime.ctx, value, addr exception)
+  let ctx = cast[JSContextRef](runtime.ctx)
+  var exception: JSValueRef = cast[JSValueRef](nil)
+  let str = JSValueToStringCopy(ctx, value, addr exception)
   result = str.toString
   JSStringRelease(str)
 
 proc isUndefined*(runtime: Runtime, value: JSValueRef): bool =
-  JSValueIsUndefined(runtime.ctx, value)
+  let ctx = cast[JSContextRef](runtime.ctx)
+  JSValueIsUndefined(ctx, value)
 
 proc isNull*(runtime: Runtime, value: JSValueRef): bool =
-  JSValueIsNull(runtime.ctx, value)
+  let ctx = cast[JSContextRef](runtime.ctx)
+  JSValueIsNull(ctx, value)
 
 proc isNumber*(runtime: Runtime, value: JSValueRef): bool =
-  JSValueIsNumber(runtime.ctx, value)
+  let ctx = cast[JSContextRef](runtime.ctx)
+  JSValueIsNumber(ctx, value)
 
 proc isString*(runtime: Runtime, value: JSValueRef): bool =
-  JSValueIsString(runtime.ctx, value)
+  let ctx = cast[JSContextRef](runtime.ctx)
+  JSValueIsString(ctx, value)
 
 proc isObject*(runtime: Runtime, value: JSValueRef): bool =
-  JSValueIsObject(runtime.ctx, value)
+  let ctx = cast[JSContextRef](runtime.ctx)
+  JSValueIsObject(ctx, value)
 
 proc isArray*(runtime: Runtime, value: JSValueRef): bool =
-  JSValueIsArray(runtime.ctx, value)
+  let ctx = cast[JSContextRef](runtime.ctx)
+  JSValueIsArray(ctx, value)

@@ -43,6 +43,7 @@ proc JSGlobalContextCreateInGroup*(group: JSContextGroupRef, globalObjectClass: 
 proc JSGlobalContextRelease*(ctx: JSGlobalContextRef) {.importc, header: "<JavaScriptCore/JavaScript.h>".}
 proc JSContextGetGlobalObject*(ctx: JSContextRef): JSObjectRef {.importc, header: "<JavaScriptCore/JavaScript.h>".}
 
+
 ## Value creation
 proc JSValueMakeUndefined*(ctx: JSContextRef): JSValueRef {.importc, header: "<JavaScriptCore/JavaScript.h>".}
 proc JSValueMakeNull*(ctx: JSContextRef): JSValueRef {.importc, header: "<JavaScriptCore/JavaScript.h>".}
@@ -80,6 +81,7 @@ proc JSValueIsNumber*(ctx: JSContextRef, value: JSValueRef): bool {.importc, hea
 proc JSValueIsString*(ctx: JSContextRef, value: JSValueRef): bool {.importc, header: "<JavaScriptCore/JavaScript.h>".}
 proc JSValueIsObject*(ctx: JSContextRef, value: JSValueRef): bool {.importc, header: "<JavaScriptCore/JavaScript.h>".}
 proc JSValueIsArray*(ctx: JSContextRef, value: JSValueRef): bool {.importc, header: "<JavaScriptCore/JavaScript.h>".}
+proc JSValueIsStrictEqual*(ctx: JSContextRef, a: JSValueRef, b: JSValueRef): bool {.importc, header: "<JavaScriptCore/JavaScript.h>".}
 
 ## Type conversion
 proc JSValueToBoolean*(ctx: JSContextRef, value: JSValueRef): bool {.importc, header: "<JavaScriptCore/JavaScript.h>".}
