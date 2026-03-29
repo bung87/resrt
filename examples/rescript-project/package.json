@@ -1,0 +1,17 @@
+{
+  "name": "rescript-project",
+  "version": "0.1.0",
+  "description": "Example ReScript project for resrt runtime",
+  "scripts": {
+    "build": "rescript build",
+    "clean": "rescript clean",
+    "run": "make run",
+    "test": "make test"
+  },
+  "devDependencies": {
+    "rescript": "^11.1.4"
+  },
+  "dependencies": {
+    "@rescript/core": "^1.6.0"
+  }
+}
