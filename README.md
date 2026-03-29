@@ -1,252 +1,107 @@
-# ReScript Runtime for JavaScriptCore
+# resrt - ReScript Runtime via JavaScriptCore
 
-A C++ runtime for executing ReScript-compiled JavaScript using Apple's JavaScriptCore (JSC) engine.
+A lightweight backend runtime for ReScript that uses JavaScriptCore (JSC) instead of V8/Node.js.
 
-## Overview
+## Status
 
-This project provides a lightweight, embeddable runtime for ReScript applications that:
-- Uses JavaScriptCore (JSC) instead of V8/Node.js
-- Provides native implementations of ReScript runtime primitives (`Caml_*`)
-- Supports ES6 and CommonJS modules
-- Offers a clean C++ API for embedding
+⚠️ **Work in Progress** - Rewriting from C++ to Nim
 
-## Building
+The C++ implementation is preserved in the `cpp` branch.
 
-### Requirements
+## Goals
 
-- CMake >= 3.20
-- C++20 compiler (Clang, GCC, or MSVC)
-- JavaScriptCore:
-  - **macOS/iOS**: Included in system frameworks
-  - **Linux**: `libjavascriptcoregtk-4.0-dev` (WebKitGTK)
-
-### Build Steps
-
-```bash
-mkdir build && cd build
-cmake ..
-make -j$(nproc)
-```
-
-### macOS-specific
-
-```bash
-mkdir build && cd build
-cmake .. -DCMAKE_OSX_DEPLOYMENT_TARGET=10.15
-make -j$(sysctl -n hw.ncpu)
-```
-
-### Linux-specific
-
-```bash
-# Install dependencies (Ubuntu/Debian)
-sudo apt-get install libjavascriptcoregtk-4.0-dev cmake
-
-# Build
-mkdir build && cd build
-cmake ..
-make -j$(nproc)
-```
-
-## Hello World
-
-```cpp
-#include <resrt/runtime.h>
-#include <iostream>
-
-int main() {
-    // Create runtime
-    auto runtime = resrt::Runtime::create({
-        .enable_console = true
-    });
-    
-    // Execute JavaScript
-    auto result = runtime->execute("40 + 2");
-    std::cout << "Result: " << result.toNumber() << std::endl;
-    
-    // Use console
-    runtime->execute("console.log('Hello from JSC!')");
-    
-    return 0;
-}
-```
-
-## Running Examples
-
-```bash
-# Hello World example
-./build/examples/hello_world
-
-# Execute a JS file
-./build/examples/rescript_exec examples/test_script.js
-
-# Execute inline code
-./build/examples/rescript_exec -e "console.log('Hello!')"
-```
+- **Small**: <10MB single binary (vs 80MB Node.js)
+- **Fast**: 2x faster cold start than Node.js
+- **Compatible**: Run ReScript code with full stdlib support
+- **Native**: Uses system JavaScriptCore (macOS/iOS/Linux)
 
 ## Architecture
 
 ```
-┌─────────────────────────────────────┐
-│     ReScript Source (.res)          │
-└─────────────┬───────────────────────┘
-              │ compile
-              ▼
-┌─────────────────────────────────────┐
-│     Compiled JavaScript (.js)       │
-└─────────────┬───────────────────────┘
-              │ load
-              ▼
-┌─────────────────────────────────────┐
-│  ReScript Runtime (this project)    │
-│  ┌─────────┐ ┌─────────┐ ┌────────┐ │
-│  │ Caml_*  │ │  Curry  │ │ Module │ │
-│  │primitives│ │helpers │ │ Loader │ │
-│  └────┬────┘ └────┬────┘ └───┬────┘ │
-│       └───────────┴──────────┘       │
-│                  │                   │
-│       ┌─────────┴─────────┐          │
-│       │  JSC C++ Bindings │          │
-│       └─────────┬─────────┘          │
-└─────────────────┼───────────────────┘
-                  │
-         ┌────────┴────────┐
-         │  JavaScriptCore │
-         │     Engine      │
-         └─────────────────┘
+ReScript (.res) → ReScript Compiler → JavaScript (.bs.js)
+                                            ↓
+                                    resrt Runtime (Nim)
+                                            ↓
+                              JavaScriptCore (JSC) Engine
 ```
 
-## Implemented Primitives
+## Building
 
-### Caml_obj
-- `caml_obj_dup` - Deep copy objects
-- `caml_obj_equal` - Deep equality
-- `caml_obj_tag` - Get variant tag
-- `caml_obj_set_tag` - Set variant tag
+### Prerequisites
 
-### Caml_array
-- `caml_array_sub` - Extract subarray
-- `caml_array_concat` - Concatenate arrays
-- `caml_make_vect` - Create initialized array
-- `caml_array_blit` - Copy array range
-- `caml_array_fill` - Fill array range
+- Nim 2.0+
+- JavaScriptCore (system library on macOS/iOS, install `libjavascriptcoregtk-4.0-dev` on Linux)
 
-### Caml_curry
-- `curry_1` through `curry_8` - Function currying helpers
+### Compile
 
-### Caml_exceptions
-- `caml_raise` - Raise exception
-- `caml_failwith` - Raise Failure
-- `caml_invalid_argument` - Raise Invalid_argument
-
-### Caml_string
-- `caml_string_concat` - Concatenate strings
-- `caml_string_compare` - Compare strings
-- `caml_string_equal` - String equality
-- `caml_string_get` - Get character
-- `caml_string_sub` - Extract substring
-
-### Caml_float
-- `caml_float_of_string` - Parse float
-- `caml_int_of_float` - Float to int
-- `caml_float_of_int` - Int to float
-- `caml_classify_float` - Classify float value
-
-### Caml_int64
-- Basic operations (add, sub, mul, div, mod)
-- Bitwise operations (and, or, xor, shifts)
-- Conversions (int, float, string)
-
-### Caml_io
-- Basic console I/O primitives
-
-## API Reference
-
-### Runtime Creation
-
-```cpp
-auto runtime = resrt::Runtime::create({
-    .enable_console = true,              // Enable console.log
-    .module_paths = {"./lib"},           // Module search paths
-    .es6_modules = true,                 // Enable ES6 modules
-    .commonjs_modules = true             // Enable CommonJS
-});
+```bash
+nimble build
 ```
 
-### Executing Code
+### Run Tests
 
-```cpp
-// Execute inline code
-auto result = runtime->execute("1 + 1");
-
-// Execute with source URL for errors
-auto result = runtime->execute(code, "file.js");
-
-// Load module file
-auto exports = runtime->loadModule("./app.mjs");
+```bash
+nimble test
 ```
 
-### Working with Values
+## Usage
 
-```cpp
-auto val = runtime->execute("{ x: 1, y: 2 }");
+```bash
+# Run ReScript file (compiles if needed)
+./resrt app.res
 
-// Type checking
-if (val.isObject()) {
-    auto obj = val.toObject();
-    
-    // Property access
-    auto x = obj.get("x");
-    std::cout << x.toNumber() << std::endl;
-    
-    // Set property
-    obj.set("z", 3);
-    obj.set("name", "test");
-}
-```
+# Run JavaScript file
+./resrt app.bs.js
 
-### Global Object
-
-```cpp
-auto global = runtime->global();
-
-// Set global variable
-global.set("myVar", 42);
-
-// Get global variable
-auto val = global.get("console");
+# Execute inline code
+./resrt -e "console.log('Hello, World!')"
 ```
 
 ## Project Structure
 
 ```
 resrt/
-├── include/resrt/          # Public headers
-│   ├── runtime.h           # Main API
-│   ├── module_loader.h     # Module system
-│   └── primitives.h        # Primitive registry
 ├── src/
-│   ├── runtime/            # Core runtime
-│   ├── primitives/         # Caml_* implementations
-│   └── modules/            # Module loader
+│   ├── resrt.nim           # Main entry point
+│   └── resrt/
+│       ├── jsc.nim         # JavaScriptCore C bindings
+│       ├── runtime.nim     # High-level runtime API
+│       └── primitives.nim  # ReScript primitive implementations
+├── tests/
+│   └── test_basic.nim      # Unit tests
 ├── examples/               # Example programs
-├── tests/                  # Unit tests
-└── docs/                   # Documentation
+└── resrt.nimble           # Nim package config
 ```
 
 ## Roadmap
 
-- [x] Core JSC integration
-- [x] Basic primitives (obj, array, curry, exceptions, string)
+See [BACKEND_ROADMAP.md](BACKEND_ROADMAP.md) for detailed plans.
+
+### Phase 1: Core Runtime ✅
+- [x] JSC bindings
+- [x] Value type system
 - [x] Console API
-- [x] Module loader (basic)
-- [ ] Full ES6 module support
-- [ ] Int64 via BigInt
-- [ ] Promise/async-await support
-- [ ] iOS/macOS framework targets
-- [ ] Swift bindings
-- [ ] Inspector/debugger support
+
+### Phase 2: Primitives (In Progress)
+- [ ] Caml_obj (object operations)
+- [ ] Caml_array (array operations)
+- [ ] Caml_string (string operations)
+- [ ] Belt.* modules
+
+### Phase 3: Backend APIs
+- [ ] File system I/O
+- [ ] HTTP server
+- [ ] Async/Promise support
+- [ ] Process API
+
+## Why Nim?
+
+- **C interop**: Direct access to JavaScriptCore C API
+- **Small binaries**: Compiles to small, fast native code
+- **Memory safety**: GC + compile-time checks
+- **Productivity**: Expressive, Python-like syntax
+- **Metaprogramming**: Easy to generate bindings
 
 ## License
 
-MIT License
+MIT

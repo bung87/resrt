@@ -7,129 +7,13 @@ Release/
 RelWithDebInfo/
 MinSizeRel/
 
-# CMake generated files
-CMakeCache.txt
-CMakeFiles/
-cmake_install.cmake
-Makefile
-compile_commands.json
-CTestTestfile.cmake
-_deps/
-CMakeUserPresets.json
-
-# IDE files
-## Visual Studio
-.vs/
-*.sln
-*.vcxproj
-*.vcxproj.filters
-*.vcxproj.user
-*.suo
-*.user
-*.userosscache
-*.sln.docstates
-ipch/
-*.aps
-*.ncb
-*.opensdf
-*.sdf
-*.cachefile
-*.VC.db
-*.VC.VC.opendb
-
-## Visual Studio Code
-.vscode/
-*.code-workspace
-
-## CLion
-.idea/
-*.iml
-*.iws
-.idea_modules/
-atlassian-ide-plugin.xml
-
-## Xcode
-*.xcodeproj/
-*.xcworkspace/
-*.xcuserdata/
-*.xcscmblueprint
-DerivedData/
-builds/
-
-## Eclipse
-.project
-.cproject
-.settings/
-
-## Qt Creator
-*.pro.user
-*.pro.user.*
-qtcreator-*.cdb
-
-# Compiled binaries
+# Nim
+nimcache/
 *.exe
 *.dll
 *.so
 *.dylib
 *.a
-*.lib
-*.o
-*.obj
-*.pch
-*.gch
-
-# OS files
-## macOS
-.DS_Store
-.AppleDouble
-.LSOverride
-._*
-.Spotlight-V100
-.Trashes
-
-## Windows
-Thumbs.db
-ehthumbs.db
-Desktop.ini
-$RECYCLE.BIN/
-*.cab
-*.msi
-*.msm
-*.msp
-*.lnk
-
-## Linux
-*~
-.nfs*
-.directory
-.Trash-*
-
-# Testing
-Testing/
-test-results/
-*.gcda
-*.gcno
-coverage.info
-coverage/
-
-# Documentation generated
-docs/html/
-docs/latex/
-docs/xml/
-doxygen_warning.log
-
-# Package files
-*.tar.gz
-*.zip
-*.7z
-
-# Node.js (if using npm for JS deps)
-node_modules/
-npm-debug.log*
-yarn-debug.log*
-yarn-error.log*
-package-lock.json
-yarn.lock
 
 # ReScript build artifacts
 *.bs.js
@@ -145,23 +29,27 @@ lib/bs/
 *.cmti
 *.d
 
+# IDE files
+.vs/
+.vscode/
+.idea/
+*.xcodeproj/
+*.xcworkspace/
+
+# OS files
+.DS_Store
+Thumbs.db
+
+# Node.js
+node_modules/
+npm-debug.log*
+package-lock.json
+yarn.lock
+
 # Temporary files
 *.tmp
 *.temp
 *.log
 *.bak
 *.swp
-*.swo
 *~
-
-# Core dumps
-core
-core.*
-*.core
-vgcore.*
-
-# Profiling data
-*.prof
-*.profile
-callgrind.*
-cachegrind.*
