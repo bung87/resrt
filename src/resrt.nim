@@ -1,13 +1,13 @@
-## resrt - ReScript Runtime via JavaScriptCore
+## resrt - ReScript Runtime via QuickJS
 ## 
 ## A lightweight backend runtime for ReScript that uses
-## JavaScriptCore instead of V8/Node.js.
+## QuickJS instead of JavaScriptCore/Node.js.
 
 import std/[os, strutils, strformat]
-import resrt/[runtime, primitives, fs, http, compiler]
+import resrt/[runtime, primitives, compiler]
 
 const 
-  Version = "0.3.0-nim"
+  Version = "0.4.0-quickjs"
   ProgramName = "resrt"
 
 proc printUsage() =
@@ -27,9 +27,9 @@ proc printUsage() =
 
 proc printVersion() =
   echo &"{ProgramName} v{Version}"
-  echo "ReScript Runtime via JavaScriptCore"
+  echo "ReScript Runtime via QuickJS"
   echo ""
-  echo "A lightweight backend runtime for ReScript"
+  echo "A lightweight, cross-platform runtime for ReScript"
   echo "Written in Nim"
 
 proc printError(msg: string) =
@@ -67,10 +67,8 @@ proc runFile(filepath: string, debug: bool = false) =
     var rt = newRuntime(baseDir)
     defer: rt.destroy()
     
-    # Setup all modules
+    # Setup primitives
     rt.installPrimitives()
-    rt.installFsModule()
-    rt.installHttpModule()
     
     # Read and execute file
     try:
@@ -94,66 +92,14 @@ proc runInline(code: string, debug: bool = false) =
   var rt = newRuntime()
   defer: rt.destroy()
   
-  # Setup modules
+  # Setup primitives
   rt.installPrimitives()
-  rt.installFsModule()
-  rt.installHttpModule()
   
-  # Execute code
   try:
-    let result = rt.execute(code, "<inline>")
-    
-    # Print result if not undefined
-    if not rt.isUndefined(result):
-      echo rt.toStr(result)
+    discard rt.execute(code, "<inline>")
   except RuntimeError as e:
     printError(e.msg)
     quit(1)
-
-proc runProject(projectDir: string, mainFile: string = "", debug: bool = false) =
-  ## Run a ReScript project
-  if not dirExists(projectDir):
-    printError(&"Directory not found: {projectDir}")
-    quit(1)
-  
-  # Check for rescript.json
-  let configFile = if fileExists(projectDir / "rescript.json"): 
-                     projectDir / "rescript.json"
-                   elif fileExists(projectDir / "bsconfig.json"):
-                     projectDir / "bsconfig.json"
-                   else:
-                     ""
-  
-  if configFile == "":
-    printError(&"No rescript.json or bsconfig.json found in {projectDir}")
-    quit(1)
-  
-  # Compile project
-  let config = CompilerConfig(useCache: true)
-  let result = compileProject(projectDir, config)
-  
-  if not result.success:
-    printError(&"Compilation failed:\n{result.errorMessage}")
-    quit(1)
-  
-  # Find main file to run
-  var targetFile = mainFile
-  if targetFile == "":
-    # Try to find Main.bs.js or index.bs.js
-    let possibleMains = @["Main.bs.js", "main.bs.js", "Index.bs.js", "index.bs.js"]
-    for main in possibleMains:
-      let mainPath = projectDir / "src" / main
-      if fileExists(mainPath):
-        targetFile = mainPath
-        break
-  
-  if targetFile == "":
-    printError("Could not determine main file to run")
-    stderr.writeLine "Please specify a file or ensure Main.bs.js exists"
-    quit(1)
-  
-  # Run the file
-  runFile(targetFile, debug)
 
 when isMainModule:
   let args = commandLineParams()
@@ -175,18 +121,6 @@ when isMainModule:
       printError("-e requires code argument")
       quit(1)
     runInline(args[1], debug)
-  of "--project", "-p":
-    if args.len < 2:
-      printError("--project requires directory argument")
-      quit(1)
-    let mainFile = if args.len >= 3: args[2] else: ""
-    runProject(args[1], mainFile, debug)
-  of "install-rescript":
-    # Hidden command to install ReScript
-    if installRescript():
-      echo "[resrt] ReScript installed successfully"
-    else:
-      quit(1)
   of "build", "b":
     # Build ReScript project
     let projectDir = if args.len >= 2: args[1] else: getCurrentDir()
@@ -201,10 +135,12 @@ when isMainModule:
     else:
       printError(&"Build failed:\n{result.errorMessage}")
       quit(1)
-  else:
-    # Check if it's a directory (project)
-    if dirExists(first):
-      runProject(first, "", debug)
+  of "install-rescript":
+    # Hidden command to install ReScript
+    if installRescript():
+      echo "[resrt] ReScript installed successfully"
     else:
-      # Assume it's a file
-      runFile(first, debug)
+      quit(1)
+  else:
+    # Assume it's a file
+    runFile(first, debug)

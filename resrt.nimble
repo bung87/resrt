@@ -1,19 +1,17 @@
 # Package
-version       = "0.3.0"
+version       = "0.4.0"
 author        = "resrt Authors"
-description   = "ReScript Runtime via JavaScriptCore - Nim Rewrite"
+description   = "ReScript Runtime via QuickJS - Cross-platform Nim Runtime"
 license       = "MIT"
 srcDir        = "src"
 bin           = @["resrt"]
 
 # Dependencies
 requires "nim >= 2.0.0"
+requires "quickjs4nim >= 0.0.1"
 
 # Build configuration
-when defined(macosx) or defined(ios):
-  switch("passL", "-framework JavaScriptCore")
-elif defined(linux):
-  switch("passL", "-ljavascriptcoregtk-4.0")
+# QuickJS compiles directly into the binary, no external linking needed
 
 # Tasks
 task test, "Run tests":
