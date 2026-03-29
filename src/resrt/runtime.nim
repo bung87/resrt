@@ -80,6 +80,8 @@ proc newRuntime*(): Runtime =
         globalName = "Caml_array"
       elif name.contains("caml_int32"):
         globalName = "Caml_int32"
+      elif name.contains("caml_int64"):
+        globalName = "Caml_int64"
       
       # Get global object
       let globalObj = ctx.JSContextGetGlobalObject()

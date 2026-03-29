@@ -303,6 +303,75 @@ proc installCamlInt32*(runtime: Runtime) =
   
   runtime.setGlobal("Caml_int32", cast[JSValueRef](camlInt32))
 
+# Caml_int64 primitives
+proc installCamlInt64*(runtime: Runtime) =
+  ## Install Caml_int64 (64-bit integer operations)
+  ## Int64 in ReScript is represented as [low_bits, high_bits]
+  
+  let ctx = cast[JSContextRef](runtime.ctx)
+  let camlInt64 = JSObjectMake(ctx, cast[JSClassRef](nil), nil)
+  
+  # add - add two int64s
+  proc camlInt64Add(ctx: JSContextRef, function: JSObjectRef, thisObject: JSObjectRef,
+                    argCount: csize_t, args: ptr JSValueRef, 
+                    exception: ptr JSValueRef): JSValueRef {.cdecl.} =
+    # Return [0, 0] for now - stub implementation
+    let resultArr = JSObjectMakeArray(ctx, 0, cast[ptr JSValueRef](nil), exception)
+    JSObjectSetPropertyAtIndex(ctx, resultArr, 0, JSValueMakeNumber(ctx, 0), exception)
+    JSObjectSetPropertyAtIndex(ctx, resultArr, 1, JSValueMakeNumber(ctx, 0), exception)
+    return cast[JSValueRef](resultArr)
+  
+  let addName = "add".toJSString
+  let addFunc = JSObjectMakeFunctionWithCallback(ctx, addName, cast[pointer](camlInt64Add))
+  JSObjectSetProperty(ctx, camlInt64, addName, cast[JSValueRef](addFunc), 0, cast[ptr JSValueRef](nil))
+  JSStringRelease(addName)
+  
+  # of_int - convert int to int64
+  proc camlInt64OfInt(ctx: JSContextRef, function: JSObjectRef, thisObject: JSObjectRef,
+                      argCount: csize_t, args: ptr JSValueRef, 
+                      exception: ptr JSValueRef): JSValueRef {.cdecl.} =
+    # Stub: return [n, 0] where n is the input value
+    let n = if argCount > 0: JSValueToNumber(ctx, cast[ptr UncheckedArray[JSValueRef]](args)[0], exception) else: 0.0
+    let resultArr = JSObjectMakeArray(ctx, 0, cast[ptr JSValueRef](nil), exception)
+    JSObjectSetPropertyAtIndex(ctx, resultArr, 0, JSValueMakeNumber(ctx, n), exception)
+    JSObjectSetPropertyAtIndex(ctx, resultArr, 1, JSValueMakeNumber(ctx, 0), exception)
+    return cast[JSValueRef](resultArr)
+  
+  let ofIntName = "of_int".toJSString
+  let ofIntFunc = JSObjectMakeFunctionWithCallback(ctx, ofIntName, cast[pointer](camlInt64OfInt))
+  JSObjectSetProperty(ctx, camlInt64, ofIntName, cast[JSValueRef](ofIntFunc), 0, cast[ptr JSValueRef](nil))
+  JSStringRelease(ofIntName)
+  
+  # one - return int64(1)
+  proc camlInt64One(ctx: JSContextRef, function: JSObjectRef, thisObject: JSObjectRef,
+                    argCount: csize_t, args: ptr JSValueRef, 
+                    exception: ptr JSValueRef): JSValueRef {.cdecl.} =
+    let resultArr = JSObjectMakeArray(ctx, 0, cast[ptr JSValueRef](nil), exception)
+    JSObjectSetPropertyAtIndex(ctx, resultArr, 0, JSValueMakeNumber(ctx, 1), exception)
+    JSObjectSetPropertyAtIndex(ctx, resultArr, 1, JSValueMakeNumber(ctx, 0), exception)
+    return cast[JSValueRef](resultArr)
+  
+  let oneName = "one".toJSString
+  let oneFunc = JSObjectMakeFunctionWithCallback(ctx, oneName, cast[pointer](camlInt64One))
+  JSObjectSetProperty(ctx, camlInt64, oneName, cast[JSValueRef](oneFunc), 0, cast[ptr JSValueRef](nil))
+  JSStringRelease(oneName)
+  
+  # zero - return int64(0)
+  proc camlInt64Zero(ctx: JSContextRef, function: JSObjectRef, thisObject: JSObjectRef,
+                     argCount: csize_t, args: ptr JSValueRef, 
+                     exception: ptr JSValueRef): JSValueRef {.cdecl.} =
+    let resultArr = JSObjectMakeArray(ctx, 0, cast[ptr JSValueRef](nil), exception)
+    JSObjectSetPropertyAtIndex(ctx, resultArr, 0, JSValueMakeNumber(ctx, 0), exception)
+    JSObjectSetPropertyAtIndex(ctx, resultArr, 1, JSValueMakeNumber(ctx, 0), exception)
+    return cast[JSValueRef](resultArr)
+  
+  let zeroName = "zero".toJSString
+  let zeroFunc = JSObjectMakeFunctionWithCallback(ctx, zeroName, cast[pointer](camlInt64Zero))
+  JSObjectSetProperty(ctx, camlInt64, zeroName, cast[JSValueRef](zeroFunc), 0, cast[ptr JSValueRef](nil))
+  JSStringRelease(zeroName)
+  
+  runtime.setGlobal("Caml_int64", cast[JSValueRef](camlInt64))
+
 # Install all primitives
 proc installPrimitives*(runtime: Runtime) =
   ## Install all primitive functions
@@ -312,3 +381,4 @@ proc installPrimitives*(runtime: Runtime) =
   runtime.installBeltArray()
   runtime.installBeltInt()
   runtime.installCamlInt32()
+  runtime.installCamlInt64()

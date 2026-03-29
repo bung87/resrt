@@ -19,8 +19,16 @@ o Hello.cmi : cp ../bs/src/Hello.cmi
 o Hello.cmj : cp ../bs/src/Hello.cmj
 o Hello.cmt : cp ../bs/src/Hello.cmt
 o Hello.res : cp ../../src/Hello.res
+o Int64Test.cmi : cp ../bs/src/Int64Test.cmi
+o Int64Test.cmj : cp ../bs/src/Int64Test.cmj
+o Int64Test.cmt : cp ../bs/src/Int64Test.cmt
+o Int64Test.res : cp ../../src/Int64Test.res
 o OptionResult.cmi : cp ../bs/src/OptionResult.cmi
 o OptionResult.cmj : cp ../bs/src/OptionResult.cmj
 o OptionResult.cmt : cp ../bs/src/OptionResult.cmt
 o OptionResult.res : cp ../../src/OptionResult.res
-build install.stamp : touch Data.cmi Data.cmj Main.cmi Main.cmj Math.cmi Math.cmj Hello.cmi Hello.cmj OptionResult.cmi OptionResult.cmj 
+o ExceptionTest.cmi : cp ../bs/src/ExceptionTest.cmi
+o ExceptionTest.cmj : cp ../bs/src/ExceptionTest.cmj
+o ExceptionTest.cmt : cp ../bs/src/ExceptionTest.cmt
+o ExceptionTest.res : cp ../../src/ExceptionTest.res
+build install.stamp : touch Data.cmi Data.cmj Main.cmi Main.cmj Math.cmi Math.cmj Hello.cmi Hello.cmj Int64Test.cmi Int64Test.cmj OptionResult.cmi OptionResult.cmj ExceptionTest.cmi ExceptionTest.cmj 
