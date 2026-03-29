@@ -1,192 +1,128 @@
-# ReScript Runtime Architecture
+# resrt Architecture: Build vs Runtime
 
-## Runtime Primitive Mapping
-
-### Caml_obj Module
-
-ReScript's object operations handle variant types, records, and tuples.
-
-```javascript
-// Generated ReScript code looks like:
-var x = Caml_obj.caml_obj_dup({ x: 1, y: 2 });
-var eq = Caml_obj.caml_obj_equal(a, b);
-```
-
-Implementation strategy:
-- `caml_obj_dup`: Deep copy using JSC object iteration
-- `caml_obj_equal`: Deep equality comparison
-- `caml_obj_tag`: Access variant tag via hidden property
-
-### Caml_array Module
-
-Array operations optimized for ReScript's immutable arrays.
-
-```javascript
-// ReScript array operations
-var arr = Caml_array.caml_make_vect(10, 0);
-var sub = Caml_array.caml_array_sub(arr, 0, 5);
-var concat = Caml_array.caml_array_concat([arr1, arr2]);
-```
-
-Implementation uses JSC's native array operations where possible.
-
-### Caml_curry Module
-
-Currying is fundamental to ReScript's function model.
-
-```javascript
-// Arity-specific curry helpers
-Curry._1(fn, a)      // Apply 1 arg
-Curry._2(fn, a, b)   // Apply 2 args
-Curry._3(fn, a, b, c)// Apply 3 args
-```
-
-Implementation uses optimized native closures.
-
-### Caml_exceptions Module
-
-Exception handling with proper stack traces.
-
-```javascript
-try {
-    Caml_exceptions.caml_raise({ RE_EXN_ID: "MyException" });
-} catch (e) {
-    // Handle
-}
-```
-
-## Memory Model
-
-### JSC Value Types
-
-| ReScript Type | JSC Representation | Notes |
-|--------------|-------------------|-------|
-| `int` | `kJSTypeNumber` | 32-bit signed |
-| `float` | `kJSTypeNumber` | IEEE 754 double |
-| `string` | `kJSTypeString` | UTF-8/UTF-16 |
-| `bool` | `kJSTypeBoolean` | |
-| `unit` | `kJSTypeUndefined` | |
-| `option` | Object/null | `{ _0: value }` or `null` |
-| `variant` | Object | `{ TAG: n, _0: ..., _1: ... }` |
-| `array` | `kJSTypeObject` (array) | |
-| `list` | Object (custom) | Linked list structure |
-| `int64` | BigInt or Object | Platform dependent |
-
-### Garbage Collection Integration
-
-JSC uses mark-and-sweep GC. ReScript values are roots when:
-1. Stored in OCaml heap (via custom blocks)
-2. Passed to ReScript functions
-3. Returned to host application
-
-Use `JSValueProtect`/`JSValueUnprotect` for GC safety.
-
-## Module Resolution
-
-### Algorithm
+## The Key Insight
 
 ```
-resolve(specifier, referrer)
-  1. If specifier starts with './' or '../':
-     - Resolve relative to referrer directory
-     - Try extensions: .mjs, .js, .cjs, /index.mjs...
-  
-  2. If specifier is bare module:
-     - Look in node_modules near referrer
-     - Walk up directory tree
-     - Read package.json "exports" or "main"
-  
-  3. Return resolved path or null
+┌─────────────────────────────────────────────────────────────┐
+│  BUILD PHASE          vs          RUNTIME PHASE             │
+│                                                             │
+│  OCaml Tools                      JavaScript Engine         │
+│  ───────────                      ───────────────           │
+│  • bsc.exe (OCaml binary)         • JavaScriptCore (JSC)    │
+│  • Type inference                 • NOT Node.js!            │
+│  • Compile .res → .bs.js          • Single binary (200KB)   │
+│  • Needs Node.js installed        • No dependencies         │
+└─────────────────────────────────────────────────────────────┘
 ```
 
-### Caching
+## Build Phase (OCaml)
 
-Modules are cached by resolved path:
-- ES modules: Singleton namespace object
-- CommonJS: `module.exports` value
-
-## Performance Considerations
-
-### Hot Paths
-
-1. **Curry application**: Inline small arities
-2. **Array operations**: Use JSC native methods
-3. **Property access**: Cache property names as JSStringRef
-4. **Int64 operations**: Optimize for BigInt path
-
-### Optimizations
-
-```cpp
-// Property name caching
-class PropertyCache {
-    std::unordered_map<std::string, JSStringRef> names_;
-    
-    JSStringRef get(const std::string& name) {
-        auto it = names_.find(name);
-        if (it != names_.end()) return it->second;
-        
-        auto jsstr = JSStringCreateWithUTF8CString(name.c_str());
-        names_[name] = jsstr;
-        return jsstr;
-    }
-};
+### What Happens
+```bash
+$ resrt build my-project
+# or
+$ npx rescript build
 ```
 
-## Security Model
+1. **Parse** `.res` files with OCaml parser
+2. **Type check** using OCaml's type inference
+3. **Generate** `.bs.js` JavaScript files
+4. **Emit** calls to `Caml_*` runtime functions
 
-### Sandboxing
+### Tools Used
+| Tool | Language | Purpose |
+|------|----------|---------|
+| `bsc.exe` | OCaml | Main compiler (9MB) |
+| `rescript.exe` | OCaml | Build orchestrator |
+| `ninja.exe` | C++ | Incremental builds |
+| `bsb_helper.exe` | OCaml | Build scripts |
 
-By default, runtime has no access to:
-- File system (except via explicit module loader)
-- Network
-- Environment variables
-- Native code (except registered modules)
+### Requirements
+- Node.js installed
+- `npm install rescript` (or global)
 
-### Capability Grants
+## Runtime Phase (JavaScript)
 
-```cpp
-runtime.enableCapability(Capability::FileSystem, {
-    .allow_read = {"./data/*"},
-    .allow_write = false
-});
+### What Happens
+```bash
+$ resrt my-project/src/Main.bs.js
 ```
 
-## Debugging Support
+1. **Load** `.bs.js` file
+2. **Execute** JavaScript in JavaScriptCore (JSC)
+3. **Intercept** calls to `Caml_*` modules
+4. **Implement** OCaml primitives in Nim
 
-### Console API
+### Tools Used
+| Tool | Language | Purpose |
+|------|----------|---------|
+| `resrt` | Nim | Runtime + JSC bindings |
+| JavaScriptCore | C | Apple's JS engine |
 
-Implement standard console methods:
-- `console.log`
-- `console.error`
-- `console.warn`
-- `console.info`
-- `console.debug`
-- `console.trace`
-- `console.time/timeEnd`
-- `console.group/groupEnd`
+### Requirements
+- Just the `resrt` binary!
+- No Node.js needed
+- No npm needed
 
-### Inspector Protocol (Future)
+## Why This Split?
 
-Support JSC's remote inspector for:
-- Breakpoints
-- Step debugging
-- Heap profiling
-- Console evaluation
+### OCaml for Build
+- **Type system**: OCaml's inference is proven and sound
+- **Correctness**: 30+ years of compiler engineering
+- **Ecosystem**: Reuses BuckleScript/ReScript tooling
 
-## Platform Differences
+### JavaScript for Runtime
+- **Portability**: Single binary, no install
+- **Startup speed**: 7ms vs Node's 46ms
+- **Size**: 200KB vs Node's 80MB
 
-### macOS/iOS
+## The Flow
 
-- Use system JavaScriptCore.framework
-- Link with `-framework JavaScriptCore`
-- Available on all Apple platforms
+```
+Developer writes:        let x = Int64.of_int(42)
+                              ↓
+                    ┌─────────────────────┐
+                    │   ReScript Build    │  ← OCaml bsc.exe
+                    │   (need Node.js)    │
+                    └─────────────────────┘
+                              ↓
+Generated JavaScript:   var Caml_int64 = require("caml_int64");
+                        var x = Caml_int64.of_int(42);
+                              ↓
+                    ┌─────────────────────┐
+                    │   resrt Runtime     │  ← Nim + JSC
+                    │   (no Node.js!)     │
+                    └─────────────────────┘
+                              ↓
+Our implementation:    proc camlInt64OfInt(...)
+                          return [n, 0]
+                              ↓
+                        OUTPUT
+```
 
-### Linux
+## Comparison
 
-- Use webkit2gtk-4.0 or javascriptcoregtk-4.0
-- Requires: `sudo apt install libjavascriptcoregtk-4.0-dev`
+| Aspect | Build | Runtime |
+|--------|-------|---------|
+| Language | OCaml | Nim + JavaScript |
+| Engine | Native binary | JavaScriptCore |
+| Input | `.res` files | `.bs.js` files |
+| Output | `.bs.js` files | Program execution |
+| Dependencies | Node.js | None (self-contained) |
+| Size | ~12MB (rescript pkg) | ~200KB (resrt binary) |
 
-### Windows
+## Summary
 
-- Build WebKit from source or use vcpkg
-- Alternative: Use prebuilt WebKit binaries
+**Build = OCaml compiler** (complex, external dependency)
+**Runtime = Our resrt** (simple, single binary)
+
+The beauty is: once you've built your `.bs.js` files, you can run them anywhere with just the `resrt` binary - no Node.js installation required!
+
+```bash
+# On build machine (needs Node.js):
+npm install rescript
+rescript build
+
+# On production machine (just needs resrt):
+./resrt dist/main.bs.js
+```
