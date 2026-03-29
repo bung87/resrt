@@ -5,6 +5,10 @@ import jsc
 
 export jsc
 
+# Global tables for require() state
+var gModuleCache: Table[string, string]  # path -> cached JS code
+var gRuntimeBaseDirs: Table[pointer, string]  # ctx pointer -> baseDir
+
 type
   RuntimeError* = object of CatchableError
   
@@ -12,6 +16,7 @@ type
     ctx*: JSGlobalContextRef
     group*: JSContextGroupRef
     globals*: Table[string, JSValueRef]
+    baseDir*: string  ## Base directory for module resolution
 
 proc toString*(str: JSStringRef): string =
   ## Convert JSStringRef to Nim string
@@ -27,7 +32,7 @@ proc toJSString*(s: string): JSStringRef =
   ## Convert Nim string to JSStringRef
   JSStringCreateWithUTF8CString(s.cstring)
 
-proc newRuntime*(): Runtime =
+proc newRuntime*(baseDir: string = getCurrentDir()): Runtime =
   ## Create a new resrt runtime instance
   result.group = JSContextGroupCreate()
   result.ctx = JSGlobalContextCreateInGroup(result.group, cast[JSClassRef](nil))
@@ -57,44 +62,100 @@ proc newRuntime*(): Runtime =
   JSObjectSetProperty(ctx, global, globalThisName, cast[JSValueRef](global), 0, nil)
   JSStringRelease(globalThisName)
   
-  # Create require() stub
+  # Store baseDir in global table keyed by context
+  gRuntimeBaseDirs[cast[pointer](result.ctx)] = baseDir
+  
   proc requireStub(ctx: JSContextRef, function: JSObjectRef, thisObject: JSObjectRef,
                    argCount: csize_t, args: ptr JSValueRef, 
                    exception: ptr JSValueRef): JSValueRef {.cdecl.} =
-    ## Stub require() function - returns modules from global or empty object
-    if argCount > 0:
-      let argsArray = cast[ptr UncheckedArray[JSValueRef]](args)
-      let moduleName = JSValueToStringCopy(ctx, argsArray[0], exception)
-      let name = moduleName.toString
-      JSStringRelease(moduleName)
+    ## require() function - handles both stdlib and local modules
+    if argCount == 0:
+      return cast[JSValueRef](JSObjectMake(ctx, cast[JSClassRef](nil), nil))
+    
+    let argsArray = cast[ptr UncheckedArray[JSValueRef]](args)
+    let moduleName = JSValueToStringCopy(ctx, argsArray[0], exception)
+    let name = moduleName.toString
+    JSStringRelease(moduleName)
+    
+    # Map rescript stdlib paths to our global module names
+    var globalName = name
+    if name.contains("belt_Array"):
+      globalName = "Belt_Array"
+    elif name.contains("belt_Int"):
+      globalName = "Belt_Int"
+    elif name.contains("caml_obj"):
+      globalName = "Caml_obj"
+    elif name.contains("caml_array"):
+      globalName = "Caml_array"
+    elif name.contains("caml_int32"):
+      globalName = "Caml_int32"
+    elif name.contains("caml_int64"):
+      globalName = "Caml_int64"
+    elif name.contains("caml_exceptions"):
+      globalName = "Caml_exceptions"
+    else:
+      # Local module - try to load it
+      if name.startsWith(".") or name.startsWith("/"):
+        # Look up baseDir for this context
+        let ctxPtr = cast[pointer](ctx)
+        var baseDir = "."
+        if gRuntimeBaseDirs.hasKey(ctxPtr):
+          baseDir = gRuntimeBaseDirs[ctxPtr]
+        
+        # Resolve path relative to baseDir
+        let resolvedPath = if name.startsWith("/"): name 
+                          else: baseDir / name
+        
+        # Try with .js extension if not present
+        let pathWithExt = if resolvedPath.endsWith(".js"): resolvedPath 
+                         else: resolvedPath & ".js"
+        
+        if fileExists(pathWithExt):
+          try:
+            let code = readFile(pathWithExt)
+            # Execute the module code in a new scope
+            # Create module.exports for this module
+            let modObj = JSObjectMake(ctx, cast[JSClassRef](nil), nil)
+            let expObj = JSObjectMake(ctx, cast[JSClassRef](nil), nil)
+            let expName = "exports".toJSString
+            JSObjectSetProperty(ctx, modObj, expName, cast[JSValueRef](expObj), 0, exception)
+            JSStringRelease(expName)
+            
+            # Set module in global temporarily
+            let globalObj = ctx.JSContextGetGlobalObject()
+            let modName = "module".toJSString
+            let oldMod = JSObjectGetProperty(ctx, globalObj, modName, exception)
+            JSObjectSetProperty(ctx, globalObj, modName, cast[JSValueRef](modObj), 0, exception)
+            JSStringRelease(modName)
+            
+            # Execute module code
+            let scriptStr = code.toJSString
+            discard JSEvaluateScript(ctx, scriptStr, cast[JSObjectRef](nil), cast[JSStringRef](nil), 1, exception)
+            JSStringRelease(scriptStr)
+            
+            # Get exports and restore old module
+            let exportsVal = JSObjectGetProperty(ctx, modObj, expName, exception)
+            JSObjectSetProperty(ctx, globalObj, modName, oldMod, 0, exception)
+            
+            return exportsVal
+          except:
+            discard
       
-      # Map rescript stdlib paths to our global module names
-      var globalName = name
-      if name.contains("belt_Array"):
-        globalName = "Belt_Array"
-      elif name.contains("belt_Int"):
-        globalName = "Belt_Int"
-      elif name.contains("caml_obj"):
-        globalName = "Caml_obj"
-      elif name.contains("caml_array"):
-        globalName = "Caml_array"
-      elif name.contains("caml_int32"):
-        globalName = "Caml_int32"
-      elif name.contains("caml_int64"):
-        globalName = "Caml_int64"
-      
-      # Get global object
-      let globalObj = ctx.JSContextGetGlobalObject()
-      
-      # Try to get from global (primitives install modules there)
-      let nameStr = globalName.toJSString
-      let moduleObj = JSObjectGetProperty(ctx, globalObj, nameStr, exception)
-      JSStringRelease(nameStr)
-      
-      # Check if we got something meaningful
-      if JSValueIsUndefined(ctx, moduleObj) == false and 
-         JSValueIsNull(ctx, moduleObj) == false:
-        return moduleObj
+      # Module not found, return empty object
+      return cast[JSValueRef](JSObjectMake(ctx, cast[JSClassRef](nil), nil))
+    
+    # Get global object for stdlib modules
+    let globalObj = ctx.JSContextGetGlobalObject()
+    
+    # Try to get from global (primitives install modules there)
+    let nameStr = globalName.toJSString
+    let moduleObj = JSObjectGetProperty(ctx, globalObj, nameStr, exception)
+    JSStringRelease(nameStr)
+    
+    # Check if we got something meaningful
+    if JSValueIsUndefined(ctx, moduleObj) == false and 
+       JSValueIsNull(ctx, moduleObj) == false:
+      return moduleObj
     
     return cast[JSValueRef](JSObjectMake(ctx, cast[JSClassRef](nil), nil))
   
@@ -105,6 +166,8 @@ proc newRuntime*(): Runtime =
 
 proc destroy*(runtime: Runtime) =
   ## Clean up runtime resources
+  # Remove from global table
+  gRuntimeBaseDirs.del(cast[pointer](runtime.ctx))
   JSGlobalContextRelease(runtime.ctx)
   JSContextGroupRelease(runtime.group)
 

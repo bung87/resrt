@@ -62,8 +62,9 @@ proc runFile(filepath: string, debug: bool = false) =
     if debug:
       echo &"[resrt] Running {filepath}..."
     
-    # Create runtime
-    var rt = newRuntime()
+    # Create runtime with base directory
+    let baseDir = parentDir(absolutePath(filepath))
+    var rt = newRuntime(baseDir)
     defer: rt.destroy()
     
     # Setup all modules
