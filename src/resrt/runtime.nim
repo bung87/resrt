@@ -24,6 +24,10 @@ proc newRuntime*(baseDir: string = getCurrentDir()): Runtime =
   if result.rt == nil:
     raise newException(RuntimeError, "Failed to create QuickJS runtime")
   
+  # Increase stack size from default 256KB to 8MB for deep recursion
+  # This allows fib(35) and similar recursive algorithms to work
+  JS_SetMaxStackSize(result.rt, 8 * 1024 * 1024)  # 8MB
+  
   result.ctx = JS_NewContext(result.rt)
   if result.ctx == nil:
     JS_FreeRuntime(result.rt)

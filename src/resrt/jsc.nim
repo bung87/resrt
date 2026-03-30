@@ -18,6 +18,8 @@ const quickjsDir = currentSourcePath().parentDir / "quickjs"
 {.compile: quickjsDir / "quickjs-libc.c".}
 {.compile: currentSourcePath().parentDir / "quickjs_wrapper.c".}
 
+const headerquickjs* = quickjsDir / "quickjs.h"
+
 # JSValue is a 16-byte struct (union + int64 tag)
 type
   JSValueUnion* {.union.} = object
@@ -55,6 +57,9 @@ proc qjs_free_runtime*(rt: ptr JSRuntime) {.importc.}
 proc qjs_new_context*(rt: ptr JSRuntime): ptr JSContext {.importc.}
 proc qjs_free_context*(ctx: ptr JSContext) {.importc.}
 proc qjs_get_global_object*(ctx: ptr JSContext): JSValue {.importc.}
+
+# Stack size management
+proc JS_SetMaxStackSize*(rt: ptr JSRuntime, stack_size: csize_t) {.importc, header: headerquickjs.}
 
 # Value creation
 proc qjs_new_object*(ctx: ptr JSContext): JSValue {.importc.}
