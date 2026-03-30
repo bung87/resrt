@@ -4,7 +4,7 @@
 ## QuickJS instead of V8/Node.js or JavaScriptCore.
 
 import std/[os, strutils, strformat]
-import resrt/[runtime, primitives, fs, http, http_server, process, compiler]
+import resrt/[runtime, primitives, fs, http, http_server, process, net, compiler]
 
 const 
   Version = "0.4.0-quickjs"
@@ -73,14 +73,16 @@ proc runFile(filepath: string, debug: bool = false) =
     rt.installHttpModule()
     rt.installHttpServer()
     rt.installProcessModule()
+    rt.installNetModule()
     
     # Read and execute file as CommonJS/Script
     try:
       let code = readFile(filepath)
       var result = rt.execute(code, filepath)
       JS_FreeValue(rt.ctx, result)
-      # Run event loop if HTTP servers are active
+      # Run event loop if HTTP/TCP servers are active
       rt.runHttpServerLoop()
+      rt.runNetEventLoop()
     except RuntimeError as e:
       printError(e.msg)
       quit(1)
@@ -100,14 +102,16 @@ proc runFile(filepath: string, debug: bool = false) =
     rt.installHttpModule()
     rt.installHttpServer()
     rt.installProcessModule()
+    rt.installNetModule()
     
     # Read and execute file as ES Module
     try:
       let code = readFile(filepath)
       var result = rt.executeModule(code, filepath)
       JS_FreeValue(rt.ctx, result)
-      # Run event loop if HTTP servers are active
+      # Run event loop if HTTP/TCP servers are active
       rt.runHttpServerLoop()
+      rt.runNetEventLoop()
     except RuntimeError as e:
       printError(e.msg)
       quit(1)
@@ -132,6 +136,7 @@ proc runInline(code: string, debug: bool = false) =
   rt.installHttpModule()
   rt.installHttpServer()
   rt.installProcessModule()
+  rt.installNetModule()
   
   # Execute code
   try:
