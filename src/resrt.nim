@@ -4,7 +4,7 @@
 ## QuickJS instead of V8/Node.js or JavaScriptCore.
 
 import std/[os, strutils, strformat]
-import resrt/[runtime, primitives, fs, http, http_server, process, net, compiler]
+import resrt/[runtime, primitives, fs, http, http_server, process, net, child_process, compiler]
 
 const 
   Version = "0.4.0-quickjs"
@@ -74,6 +74,7 @@ proc runFile(filepath: string, debug: bool = false) =
     rt.installHttpServer()
     rt.installProcessModule()
     rt.installNetModule()
+    rt.installChildProcessModule()
     
     # Read and execute file as CommonJS/Script
     try:
@@ -103,6 +104,7 @@ proc runFile(filepath: string, debug: bool = false) =
     rt.installHttpServer()
     rt.installProcessModule()
     rt.installNetModule()
+    rt.installChildProcessModule()
     
     # Read and execute file as ES Module
     try:
@@ -137,6 +139,7 @@ proc runInline(code: string, debug: bool = false) =
   rt.installHttpServer()
   rt.installProcessModule()
   rt.installNetModule()
+  rt.installChildProcessModule()
   
   # Execute code
   try:
