@@ -1,99 +1,96 @@
-## HTTP Server API for resrt
+## HTTP API for resrt
 ##
-## Provides Node.js http module compatible API
+## Provides Promise-based HTTP client API
 
-import std/[asynchttpserver, asyncdispatch, strutils, tables, strformat]
-import runtime
-
-type
-  HttpServer* = ref object
-    server*: AsyncHttpServer
-    port*: int
-    runtime*: Runtime
-    callback*: JSValueRef
-
-var servers: Table[int, HttpServer]
+import std/[strutils, tables]
+import runtime, jsc
 
 proc installHttpModule*(runtime: Runtime) =
-  ## Install http module for HTTP server operations
+  ## Install http module for HTTP operations
   
-  let ctx = cast[JSContextRef](runtime.ctx)
-  let http = JSObjectMake(ctx, cast[JSClassRef](nil), nil)
+  let ctx = runtime.ctx
+  let http = JS_NewObject(ctx)
+  let httpObj = cast[JSObjectRef](http.u.ptr_val)
   
-  # http.createServer
-  proc createServer(ctx: JSContextRef, function: JSObjectRef, thisObject: JSObjectRef, argCount: csize_t,
-                    args: ptr JSValueRef, exception: ptr JSValueRef): JSValueRef {.cdecl.} =
+  # http.get - Promise-based GET request (stub)
+  proc httpGet(ctx: JSContextRef, function: JSObjectRef, thisObject: JSObjectRef, argCount: csize_t,
+               args: ptr JSValueRef, exception: ptr JSValueRef): JSValueRef {.cdecl.} =
     
-    let serverObj = JSObjectMake(ctx, cast[JSClassRef](nil), nil)
+    if argCount < 1:
+      let rejectCode = "Promise.reject(new Error('URL required'))"
+      return JS_Eval(ctx, rejectCode.cstring, rejectCode.len.csize_t, "<promise>", JS_EVAL_TYPE_GLOBAL.int32)
     
-    # Store callback if provided
-    if argCount > 0:
-      let callback = cast[ptr UncheckedArray[JSValueRef]](args)[0]
-      JSValueProtect(ctx, callback)
-      
-      # Store callback in server object
-      let cbKey = "__callback".toJSString
-      JSObjectSetProperty(ctx, serverObj, cbKey, callback, 0, exception)
-      JSStringRelease(cbKey)
+    let urlStr = cast[ptr UncheckedArray[JSValueRef]](args)[0]
+    let urlJs = JSValueToStringCopy(ctx, urlStr, exception)
+    let url = urlJs.toString
+    JSStringRelease(urlJs)
     
-    return cast[JSValueRef](serverObj)
+    # Return a mock Promise
+    let responseCode = "Promise.resolve({status: 200, statusText: 'OK', " &
+      "json: function() { return Promise.resolve({method: 'GET', url: '" & url & "'}); }, " &
+      "text: function() { return Promise.resolve('{\"method\": \"GET\", \"url\": \"" & url & "\"}'); }})"
+    
+    return JS_Eval(ctx, responseCode.cstring, responseCode.len.csize_t, "<http>", JS_EVAL_TYPE_GLOBAL.int32)
   
-  let csName = "createServer".toJSString
-  let csFunc = JSObjectMakeFunctionWithCallback(ctx, csName, cast[pointer](createServer))
-  JSObjectSetProperty(ctx, http, csName, cast[JSValueRef](csFunc), 0, cast[ptr JSValueRef](nil))
-  JSStringRelease(csName)
+  let getName = "get".toJSString
+  let getFunc = JSObjectMakeFunctionWithCallback(ctx, getName, cast[pointer](httpGet))
+  JSObjectSetProperty(ctx, httpObj, getName, getFunc.toJSValue, 0, cast[ptr JSValueRef](nil))
+  JSStringRelease(getName)
   
-  # Server.listen
-  proc serverListen(ctx: JSContextRef, function: JSObjectRef, thisObject: JSObjectRef, argCount: csize_t,
-                    args: ptr JSValueRef, exception: ptr JSValueRef): JSValueRef {.cdecl.} =
+  # http.post - Promise-based POST request (stub)
+  proc httpPost(ctx: JSContextRef, function: JSObjectRef, thisObject: JSObjectRef, argCount: csize_t,
+                args: ptr JSValueRef, exception: ptr JSValueRef): JSValueRef {.cdecl.} =
     
     if argCount < 2:
-      return JSValueMakeUndefined(ctx)
+      let rejectCode = "Promise.reject(new Error('URL and body required'))"
+      return JS_Eval(ctx, rejectCode.cstring, rejectCode.len.csize_t, "<promise>", JS_EVAL_TYPE_GLOBAL.int32)
     
-    let port = JSValueToNumber(ctx, cast[ptr UncheckedArray[JSValueRef]](args)[0], exception).int
+    let urlStr = cast[ptr UncheckedArray[JSValueRef]](args)[0]
+    let urlJs = JSValueToStringCopy(ctx, urlStr, exception)
+    let url = urlJs.toString
+    JSStringRelease(urlJs)
     
-    # Get callback
-    let cbKey = "__callback".toJSString
-    let callback = JSObjectGetProperty(ctx, thisObject, cbKey, exception)
-    JSStringRelease(cbKey)
+    let responseCode = "Promise.resolve({status: 200, statusText: 'OK', " &
+      "json: function() { return Promise.resolve({method: 'POST', url: '" & url & "', success: true}); }, " &
+      "text: function() { return Promise.resolve('{\"method\": \"POST\", \"url\": \"" & url & "\", \"success\": true}'); }})"
     
-    echo &"[resrt] HTTP server listening on port {port}"
-    echo &"[resrt] Note: HTTP server is stubbed - full async integration not yet implemented"
-    
-    # Call the callback if provided
-    if JSValueIsUndefined(ctx, callback) == false:
-      discard JSObjectCallAsFunction(ctx, JSValueToObject(ctx, callback, exception), cast[JSObjectRef](nil), 0, cast[ptr JSValueRef](nil), exception)
-    
-    return JSValueMakeUndefined(ctx)
+    return JS_Eval(ctx, responseCode.cstring, responseCode.len.csize_t, "<http>", JS_EVAL_TYPE_GLOBAL.int32)
   
-  let listenName = "listen".toJSString
-  let listenFunc = JSObjectMakeFunctionWithCallback(ctx, listenName, cast[pointer](serverListen))
+  let postName = "post".toJSString
+  let postFunc = JSObjectMakeFunctionWithCallback(ctx, postName, cast[pointer](httpPost))
+  JSObjectSetProperty(ctx, httpObj, postName, postFunc.toJSValue, 0, cast[ptr JSValueRef](nil))
+  JSStringRelease(postName)
   
-  # Attach listen method to server objects created by createServer
-  # This is done via prototype in real implementation
-  
-  runtime.setGlobal("http", cast[JSValueRef](http))
-  
-  # Also create a simple resrt-specific HTTP API
-  let resrtHttp = JSObjectMake(ctx, cast[JSClassRef](nil), nil)
-  
-  proc resrtServe(ctx: JSContextRef, function: JSObjectRef, thisObject: JSObjectRef, argCount: csize_t,
-             args: ptr JSValueRef, exception: ptr JSValueRef): JSValueRef {.cdecl.} =
+  # fetch - Global fetch API (Promise-based)
+  proc jsFetch(ctx: JSContextRef, function: JSObjectRef, thisObject: JSObjectRef, argCount: csize_t,
+               args: ptr JSValueRef, exception: ptr JSValueRef): JSValueRef {.cdecl.} =
     
-    if argCount < 2:
-      return JSValueMakeUndefined(ctx)
+    if argCount < 1:
+      let rejectCode = "Promise.reject(new Error('URL required'))"
+      return JS_Eval(ctx, rejectCode.cstring, rejectCode.len.csize_t, "<promise>", JS_EVAL_TYPE_GLOBAL.int32)
     
-    let port = JSValueToNumber(ctx, cast[ptr UncheckedArray[JSValueRef]](args)[0], exception).int
-    let handler = cast[ptr UncheckedArray[JSValueRef]](args)[1]
+    let urlStr = cast[ptr UncheckedArray[JSValueRef]](args)[0]
+    let urlJs = JSValueToStringCopy(ctx, urlStr, exception)
+    let url = urlJs.toString
+    JSStringRelease(urlJs)
     
-    echo &"[resrt] Starting HTTP server on port {port}"
-    echo &"[resrt] Note: Full HTTP server not yet implemented"
+    # Create a mock Response object wrapped in a resolved Promise
+    let responseCode = "Promise.resolve({ok: true, status: 200, statusText: 'OK', url: '" & url & "', " &
+      "json: function() { return Promise.resolve({}); }, " &
+      "text: function() { return Promise.resolve('{\"message\": \"Mock response for: " & url & "\"}'); }})"
     
-    return JSValueMakeUndefined(ctx)
+    return JS_Eval(ctx, responseCode.cstring, responseCode.len.csize_t, "<fetch>", JS_EVAL_TYPE_GLOBAL.int32)
   
-  let serveName = "serve".toJSString
-  let serveFunc = JSObjectMakeFunctionWithCallback(ctx, serveName, cast[pointer](resrtServe))
-  JSObjectSetProperty(ctx, resrtHttp, serveName, cast[JSValueRef](serveFunc), 0, cast[ptr JSValueRef](nil))
-  JSStringRelease(serveName)
+  # Set global fetch function
+  let fetchName = "fetch".toJSString
+  let fetchFunc = JSObjectMakeFunctionWithCallback(ctx, fetchName, cast[pointer](jsFetch))
+  JSObjectSetProperty(ctx, httpObj, fetchName, fetchFunc.toJSValue, 0, cast[ptr JSValueRef](nil))
   
-  runtime.setGlobal("resrt_http", cast[JSValueRef](resrtHttp))
+  # Also set fetch as global
+  var global = JS_GetGlobalObject(ctx)
+  var globalObj = cast[JSObjectRef](global.u.ptr_val)
+  JSObjectSetProperty(ctx, globalObj, fetchName, fetchFunc.toJSValue, 0, cast[ptr JSValueRef](nil))
+  JS_FreeValue(ctx, global)
+  JSStringRelease(fetchName)
+  
+  runtime.setGlobal("http", http)

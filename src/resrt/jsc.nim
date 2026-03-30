@@ -236,6 +236,12 @@ proc JSObjectMakeFunctionWithCallback*(ctx: JSContextRef, name: JSStringRef, fn:
   let v = JS_NewCFunction(ctx, fn, name, 0)
   result = v.u.ptr_val  # CFunction returns object, stored as pointer in union
 
+proc toJSValue*(obj: JSObjectRef): JSValueRef =
+  ## Convert JSObjectRef to JSValueRef
+  if obj == nil:
+    return JS_NULL()
+  return JSValue(u: JSValueUnion(ptr_val: obj), tag: -1)  # JS_TAG_OBJECT = -1
+
 proc JS_Call*(ctx: ptr JSContext, fn: JSValue, this_obj: JSValue, argc: int32, argv: ptr JSValue): JSValue =
   qjs_call(ctx, fn, this_obj, argc, argv)
 
@@ -297,7 +303,11 @@ proc JSValueToStringCopy*(ctx: JSContextRef, value: JSValueRef, exc: ptr JSValue
   let cstr = JS_ToCString(ctx, value)
   if cstr != nil:
     # Duplicate since caller expects to release
-    return cast[cstring](allocShared(len(cstr) + 1))
+    let len = len(cstr)
+    let copy = cast[cstring](allocShared(len + 1))
+    copyMem(copy, cstr, len + 1)
+    JS_FreeCString(ctx, cstr)
+    return copy
   return nil
 
 proc JSStringRelease*(str: JSStringRef) =

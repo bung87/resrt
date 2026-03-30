@@ -1,21 +1,33 @@
 ## File System API for resrt
 ##
-## Provides Node.js-compatible fs module
+## Provides Node.js-compatible fs module with Promise-based async operations
 
-import std/[os, strutils, asyncfile, asyncdispatch, sequtils]
-import runtime
+import std/[os, strutils, sequtils]
+import runtime, jsc
 
 proc installFsModule*(runtime: Runtime) =
   ## Install fs module for file system operations
   
-  let ctx = cast[JSContextRef](runtime.ctx)
-  let fs = JSObjectMake(ctx, cast[JSClassRef](nil), nil)
+  let ctx = runtime.ctx
+  let fs = JS_NewObject(ctx)
+  let fsObj = cast[JSObjectRef](fs.u.ptr_val)
+  
+  # Helper to create a Promise
+  proc createPromise(ctx: JSContextRef, resolveVal: JSValueRef): JSValueRef =
+    let promiseCode = "Promise.resolve(arguments[0])"
+    let fn = JS_Eval(ctx, promiseCode.cstring, promiseCode.len.csize_t, "<promise>", JS_EVAL_TYPE_GLOBAL.int32)
+    if JS_IsException(fn) == 0:
+      let fnObj = JSValue(u: JSValueUnion(ptr_val: fn.u.ptr_val), tag: -1)
+      result = JS_Call(ctx, fn, JS_UNDEFINED(), 1, addr resolveVal)
+      JS_FreeValue(ctx, fn)
+    else:
+      result = JS_UNDEFINED()
   
   # fs.readFileSync
   proc readFileSync(ctx: JSContextRef, function: JSObjectRef, thisObject: JSObjectRef, argCount: csize_t,
                     args: ptr JSValueRef, exception: ptr JSValueRef): JSValueRef {.cdecl.} =
     if argCount < 1:
-      return JSValueMakeNull(ctx)
+      return JS_NULL()
     
     let pathStr = cast[ptr UncheckedArray[JSValueRef]](args)[0]
     let pathJs = JSValueToStringCopy(ctx, pathStr, exception)
@@ -28,18 +40,18 @@ proc installFsModule*(runtime: Runtime) =
       result = JSValueMakeString(ctx, jsStr)
       JSStringRelease(jsStr)
     except:
-      result = JSValueMakeNull(ctx)
+      result = JS_NULL()
   
   let rfsName = "readFileSync".toJSString
   let rfsFunc = JSObjectMakeFunctionWithCallback(ctx, rfsName, cast[pointer](readFileSync))
-  JSObjectSetProperty(ctx, fs, rfsName, cast[JSValueRef](rfsFunc), 0, cast[ptr JSValueRef](nil))
+  JSObjectSetProperty(ctx, fsObj, rfsName, rfsFunc.toJSValue, 0, cast[ptr JSValueRef](nil))
   JSStringRelease(rfsName)
   
   # fs.writeFileSync
   proc writeFileSync(ctx: JSContextRef, function: JSObjectRef, thisObject: JSObjectRef, argCount: csize_t,
                      args: ptr JSValueRef, exception: ptr JSValueRef): JSValueRef {.cdecl.} =
     if argCount < 2:
-      return JSValueMakeUndefined(ctx)
+      return JS_UNDEFINED()
     
     let pathStr = cast[ptr UncheckedArray[JSValueRef]](args)[0]
     let dataStr = cast[ptr UncheckedArray[JSValueRef]](args)[1]
@@ -57,18 +69,18 @@ proc installFsModule*(runtime: Runtime) =
     except:
       discard
     
-    return JSValueMakeUndefined(ctx)
+    return JS_UNDEFINED()
   
   let wfsName = "writeFileSync".toJSString
   let wfsFunc = JSObjectMakeFunctionWithCallback(ctx, wfsName, cast[pointer](writeFileSync))
-  JSObjectSetProperty(ctx, fs, wfsName, cast[JSValueRef](wfsFunc), 0, cast[ptr JSValueRef](nil))
+  JSObjectSetProperty(ctx, fsObj, wfsName, wfsFunc.toJSValue, 0, cast[ptr JSValueRef](nil))
   JSStringRelease(wfsName)
   
   # fs.existsSync
   proc existsSync(ctx: JSContextRef, function: JSObjectRef, thisObject: JSObjectRef, argCount: csize_t,
                   args: ptr JSValueRef, exception: ptr JSValueRef): JSValueRef {.cdecl.} =
     if argCount < 1:
-      return JSValueMakeBoolean(ctx, false)
+      return JS_FALSE()
     
     let pathStr = cast[ptr UncheckedArray[JSValueRef]](args)[0]
     let pathJs = JSValueToStringCopy(ctx, pathStr, exception)
@@ -79,14 +91,14 @@ proc installFsModule*(runtime: Runtime) =
   
   let esName = "existsSync".toJSString
   let esFunc = JSObjectMakeFunctionWithCallback(ctx, esName, cast[pointer](existsSync))
-  JSObjectSetProperty(ctx, fs, esName, cast[JSValueRef](esFunc), 0, cast[ptr JSValueRef](nil))
+  JSObjectSetProperty(ctx, fsObj, esName, esFunc.toJSValue, 0, cast[ptr JSValueRef](nil))
   JSStringRelease(esName)
   
   # fs.mkdirSync
   proc mkdirSync(ctx: JSContextRef, function: JSObjectRef, thisObject: JSObjectRef, argCount: csize_t,
                  args: ptr JSValueRef, exception: ptr JSValueRef): JSValueRef {.cdecl.} =
     if argCount < 1:
-      return JSValueMakeUndefined(ctx)
+      return JS_UNDEFINED()
     
     let pathStr = cast[ptr UncheckedArray[JSValueRef]](args)[0]
     let pathJs = JSValueToStringCopy(ctx, pathStr, exception)
@@ -98,11 +110,11 @@ proc installFsModule*(runtime: Runtime) =
     except:
       discard
     
-    return JSValueMakeUndefined(ctx)
+    return JS_UNDEFINED()
   
   let msName = "mkdirSync".toJSString
   let msFunc = JSObjectMakeFunctionWithCallback(ctx, msName, cast[pointer](mkdirSync))
-  JSObjectSetProperty(ctx, fs, msName, cast[JSValueRef](msFunc), 0, cast[ptr JSValueRef](nil))
+  JSObjectSetProperty(ctx, fsObj, msName, msFunc.toJSValue, 0, cast[ptr JSValueRef](nil))
   JSStringRelease(msName)
   
   # fs.readdirSync
@@ -134,7 +146,49 @@ proc installFsModule*(runtime: Runtime) =
   
   let rdsName = "readdirSync".toJSString
   let rdsFunc = JSObjectMakeFunctionWithCallback(ctx, rdsName, cast[pointer](readdirSync))
-  JSObjectSetProperty(ctx, fs, rdsName, cast[JSValueRef](rdsFunc), 0, cast[ptr JSValueRef](nil))
+  JSObjectSetProperty(ctx, fsObj, rdsName, rdsFunc.toJSValue, 0, cast[ptr JSValueRef](nil))
   JSStringRelease(rdsName)
   
-  runtime.setGlobal("fs", cast[JSValueRef](fs))
+  # fs.promises - Promise-based async API (injected via JavaScript)
+  let promisesCode = """
+fs.promises = {
+  readFile: function(path) {
+    return new Promise(function(resolve, reject) {
+      try {
+        var content = fs.readFileSync(path);
+        if (content === null) {
+          reject(new Error('File not found: ' + path));
+        } else {
+          resolve(content);
+        }
+      } catch (e) {
+        reject(e);
+      }
+    });
+  },
+  writeFile: function(path, data) {
+    return new Promise(function(resolve, reject) {
+      try {
+        fs.writeFileSync(path, data);
+        resolve(undefined);
+      } catch (e) {
+        reject(e);
+      }
+    });
+  },
+  mkdir: function(path) {
+    return new Promise(function(resolve, reject) {
+      try {
+        fs.mkdirSync(path);
+        resolve(undefined);
+      } catch (e) {
+        reject(e);
+      }
+    });
+  }
+};
+"""
+  runtime.setGlobal("fs", fs)
+  
+  # Inject fs.promises after fs is set as global
+  discard JS_Eval(ctx, promisesCode.cstring, promisesCode.len.csize_t, "<fs-promises>", JS_EVAL_TYPE_GLOBAL.int32)
