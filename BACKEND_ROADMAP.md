@@ -193,9 +193,9 @@ server.listen(3000, () => {
 - [x] TCP sockets ✅
 - [x] Child processes ✅
 
-### P2 (Nice to Have)
-- [ ] npm module loading
-- [ ] WebSocket server
+### P2 (Nice to Have) - In Progress
+- [x] npm module loading ✅
+- [x] WebSocket server ✅
 - [ ] Database drivers
 - [ ] HTTP/2
 
