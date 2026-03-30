@@ -67,12 +67,15 @@ Goal: Build a lightweight, production-ready backend runtime for ReScript that co
 - [ ] WebSocket support (future)
 - [ ] HTTP/2 (future)
 
-## Phase 6: Process & System (In Progress)
-- [ ] Environment variables
-- [ ] Process arguments
-- [ ] Child process spawning
-- [ ] Signal handling
-- [ ] Exit codes
+## Phase 6: Process & System ✅ DONE
+- [x] Environment variables (process.env)
+- [x] Process arguments (process.argv)
+- [x] Current working directory (process.cwd())
+- [x] Exit codes (process.exit())
+- [x] Process ID (process.pid)
+- [x] Platform detection (process.platform)
+- [ ] Child process spawning (future)
+- [ ] Signal handling (future)
 
 ## Phase 7: Module System
 - [x] ES Modules (import/export)
