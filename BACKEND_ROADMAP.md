@@ -84,9 +84,9 @@ Goal: Build a lightweight, production-ready backend runtime for ReScript that co
 - [ ] Native addon loading
 - [x] Bytecode caching (40% faster subsequent runs)
 
-## Phase 8: Database & Network (Future)
-- [ ] TCP sockets
-- [ ] UDP sockets
+## Phase 8: Database & Network
+- [x] TCP sockets ✅
+- [ ] UDP sockets (future)
 - [ ] TLS/SSL full support
 - [ ] Database drivers (PostgreSQL, SQLite)
 
@@ -190,8 +190,8 @@ server.listen(3000, () => {
 ### P1 (Should Have) - Mostly Done
 - [x] Environment variables ✅
 - [x] Process arguments ✅
-- [ ] TCP sockets (next)
-- [ ] Child processes
+- [x] TCP sockets ✅
+- [ ] Child processes (next)
 
 ### P2 (Nice to Have)
 - [ ] npm module loading
