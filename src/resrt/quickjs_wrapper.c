@@ -615,3 +615,137 @@ void qjs_setup_module_loader(JSContext* ctx) {
     JS_SetPropertyStr(ctx, global, "__loadModule", load_fn);
     JS_FreeValue(ctx, global);
 }
+
+
+/* ==================== Bytecode Caching ==================== */
+
+#include <sys/stat.h>
+
+/* Cache directory - can be set at runtime */
+static char* g_cache_dir = NULL;
+
+void qjs_set_cache_dir(const char* dir) {
+    if (g_cache_dir) free(g_cache_dir);
+    g_cache_dir = strdup(dir);
+}
+
+/* Get cache file path for a source file */
+static char* get_cache_path(const char* source_path) {
+    if (!g_cache_dir) return NULL;
+    
+    /* Create cache filename by replacing / with _ and adding .qbc extension */
+    size_t len = strlen(g_cache_dir) + strlen(source_path) + 10;
+    char* cache_path = malloc(len);
+    
+    strcpy(cache_path, g_cache_dir);
+    strcat(cache_path, "/");
+    
+    /* Append source path with / replaced by _ */
+    const char* src = source_path;
+    char* dst = cache_path + strlen(cache_path);
+    while (*src) {
+        if (*src == '/') *dst = '_';
+        else *dst = *src;
+        src++;
+        dst++;
+    }
+    *dst = '\0';
+    strcat(cache_path, ".qbc");
+    
+    return cache_path;
+}
+
+/* Check if cache is valid (newer than source) */
+static int is_cache_valid(const char* cache_path, const char* source_path) {
+    struct stat cache_stat, source_stat;
+    
+    if (stat(cache_path, &cache_stat) != 0) return 0;
+    if (stat(source_path, &source_stat) != 0) return 0;
+    
+    return cache_stat.st_mtime > source_stat.st_mtime;
+}
+
+/* Compile source to bytecode and save to cache */
+uint8_t* qjs_compile_to_bytecode(JSContext* ctx, const char* source, size_t source_len, 
+                                  const char* filename, int flags, size_t* out_len) {
+    /* Compile the source */
+    JSValue obj = JS_Eval(ctx, source, source_len, filename, 
+                          flags | JS_EVAL_FLAG_COMPILE_ONLY);
+    
+    if (JS_IsException(obj)) {
+        return NULL;
+    }
+    
+    /* Write to bytecode */
+    uint8_t* bytecode = JS_WriteObject(ctx, out_len, obj, JS_WRITE_OBJ_BYTECODE);
+    
+    JS_FreeValue(ctx, obj);
+    return bytecode;
+}
+
+/* Execute bytecode */
+JSValue qjs_execute_bytecode(JSContext* ctx, const uint8_t* bytecode, size_t len, const char* filename) {
+    JSValue obj = JS_ReadObject(ctx, bytecode, len, JS_READ_OBJ_BYTECODE);
+    
+    if (JS_IsException(obj)) {
+        return obj;
+    }
+    
+    /* For modules, need to resolve before evaluating */
+    if (JS_VALUE_GET_TAG(obj) == JS_TAG_MODULE) {
+        if (JS_ResolveModule(ctx, obj) < 0) {
+            JS_FreeValue(ctx, obj);
+            return JS_EXCEPTION;
+        }
+    }
+    
+    JSValue ret = JS_EvalFunction(ctx, obj);
+    return ret;
+}
+
+/* Compile and cache, or load from cache if valid */
+JSValue qjs_compile_and_cache(JSContext* ctx, const char* source, size_t source_len,
+                               const char* filename, int flags) {
+    char* cache_path = get_cache_path(filename);
+    if (!cache_path) {
+        /* No cache dir, just compile and run */
+        JSValue obj = JS_Eval(ctx, source, source_len, filename, flags);
+        return obj;
+    }
+    
+    /* Try to load from cache */
+    if (is_cache_valid(cache_path, filename)) {
+        size_t bytecode_len;
+        uint8_t* bytecode = read_file(cache_path, &bytecode_len);
+        
+        if (bytecode) {
+            JSValue ret = qjs_execute_bytecode(ctx, bytecode, bytecode_len, filename);
+            free(bytecode);
+            free(cache_path);
+            return ret;
+        }
+    }
+    
+    /* Compile to bytecode */
+    size_t bytecode_len;
+    uint8_t* bytecode = qjs_compile_to_bytecode(ctx, source, source_len, filename, flags, &bytecode_len);
+    
+    if (!bytecode) {
+        free(cache_path);
+        return JS_EXCEPTION;
+    }
+    
+    /* Save bytecode to cache */
+    FILE* f = fopen(cache_path, "wb");
+    if (f) {
+        fwrite(bytecode, 1, bytecode_len, f);
+        fclose(f);
+    }
+    
+    /* Execute bytecode */
+    JSValue ret = qjs_execute_bytecode(ctx, bytecode, bytecode_len, filename);
+    
+    js_free(ctx, bytecode);
+    free(cache_path);
+    return ret;
+}

@@ -16,6 +16,19 @@ type
 ## Global tables for require() state
 var gRuntimeBaseDirs: Table[pointer, string]
 
+proc getCacheDir*(): string =
+  ## Get the bytecode cache directory
+  ## Creates it if it doesn't exist
+  when defined(windows):
+    result = getEnv("LOCALAPPDATA", getHomeDir() / "AppData" / "Local") / "resrt" / "cache"
+  elif defined(macosx):
+    result = getHomeDir() / "Library" / "Caches" / "resrt"
+  else:  # Linux and others
+    result = getEnv("XDG_CACHE_HOME", getHomeDir() / ".cache") / "resrt"
+  
+  # Create cache directory if it doesn't exist
+  createDir(result)
+
 proc newRuntime*(baseDir: string = getCurrentDir()): Runtime =
   ## Create a new resrt runtime instance using QuickJS
   
@@ -37,6 +50,10 @@ proc newRuntime*(baseDir: string = getCurrentDir()): Runtime =
   
   # Store baseDir in global table
   gRuntimeBaseDirs[cast[pointer](result.ctx)] = baseDir
+  
+  # Setup bytecode cache directory
+  let cacheDir = getCacheDir()
+  qjs_set_cache_dir(cacheDir.cstring)
   
   # Setup console
   qjs_setup_console(result.ctx)
@@ -119,9 +136,16 @@ proc executePendingJobs*(runtime: Runtime): int =
   ## Call this after script execution to resolve promises
   return qjs_execute_pending_jobs(runtime.rt).int
 
-proc execute*(runtime: Runtime, code: string, sourceUrl: string = "<main>"): JSValueRef =
+proc execute*(runtime: Runtime, code: string, sourceUrl: string = "<main>", useCache: bool = true): JSValueRef =
   ## Execute JavaScript code and return the result
-  result = JS_Eval(runtime.ctx, code.cstring, cast[csize_t](code.len), sourceUrl.cstring, JS_EVAL_TYPE_GLOBAL.int32)
+  ## If useCache is true, will try to load from bytecode cache or compile and cache
+  
+  if useCache and sourceUrl != "<main>" and sourceUrl != "<inline>":
+    # Use bytecode caching for files
+    result = qjs_compile_and_cache(runtime.ctx, code.cstring, code.len.csize_t, sourceUrl.cstring, JS_EVAL_TYPE_GLOBAL.int32)
+  else:
+    # Direct execution for inline code
+    result = JS_Eval(runtime.ctx, code.cstring, cast[csize_t](code.len), sourceUrl.cstring, JS_EVAL_TYPE_GLOBAL.int32)
   
   if JS_IsException(result) != 0:
     var ex = JS_GetException(runtime.ctx)

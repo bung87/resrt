@@ -118,6 +118,14 @@ proc qjs_setup_dynamic_import*(ctx: ptr JSContext) {.importc.}
 proc qjs_execute_pending_jobs*(rt: ptr JSRuntime): cint {.importc.}
 proc qjs_is_job_pending*(rt: ptr JSRuntime): cint {.importc.}
 
+# Bytecode caching
+proc qjs_set_cache_dir*(dir: cstring) {.importc.}
+proc qjs_compile_to_bytecode*(ctx: ptr JSContext, source: cstring, sourceLen: csize_t, 
+                              filename: cstring, flags: int32, outLen: ptr csize_t): ptr uint8 {.importc.}
+proc qjs_execute_bytecode*(ctx: ptr JSContext, bytecode: ptr uint8, len: csize_t, filename: cstring): JSValue {.importc.}
+proc qjs_compile_and_cache*(ctx: ptr JSContext, source: cstring, sourceLen: csize_t,
+                            filename: cstring, flags: int32): JSValue {.importc.}
+
 # Special values
 proc qjs_get_undefined*(): JSValue {.importc.}
 proc qjs_get_null*(): JSValue {.importc.}
