@@ -8,52 +8,50 @@ var gExnIdCounter = 0
 # Console implementation
 proc setupConsole*(runtime: Runtime) =
   ## Setup console.log, console.error, etc.
-  
-  # Note: This is a stub - proper C function binding is complex
-  # For now, we just create an empty console object
-  let console = JS_NewObject(runtime.ctx)
-  runtime.setGlobal("console", console)
+  ## Console is already set up by qjs_setup_console in runtime.nim
+  ## This function is kept for compatibility but does nothing
+  discard
 
 # Caml_obj primitives
 proc installCamlObj*(runtime: Runtime) =
   ## Install Caml_obj (object operations)
-  let camlObj = JS_NewObject(runtime.ctx)
+  var camlObj = JS_NewObject(runtime.ctx)
   runtime.setGlobal("Caml_obj", camlObj)
 
 # Caml_array primitives
 proc installCamlArray*(runtime: Runtime) =
   ## Install Caml_array (array operations)
-  let camlArray = JS_NewObject(runtime.ctx)
+  var camlArray = JS_NewObject(runtime.ctx)
   runtime.setGlobal("Caml_array", camlArray)
 
 # Belt_Array primitives
 proc installBeltArray*(runtime: Runtime) =
   ## Install Belt_Array (Belt standard library)
-  let beltArray = JS_NewObject(runtime.ctx)
+  var beltArray = JS_NewObject(runtime.ctx)
   runtime.setGlobal("Belt_Array", beltArray)
 
 # Belt_Int primitives
 proc installBeltInt*(runtime: Runtime) =
   ## Install Belt_Int
-  let beltInt = JS_NewObject(runtime.ctx)
+  var beltInt = JS_NewObject(runtime.ctx)
   runtime.setGlobal("Belt_Int", beltInt)
 
 # Caml_int32 primitives
 proc installCamlInt32*(runtime: Runtime) =
   ## Install Caml_int32
-  let camlInt32 = JS_NewObject(runtime.ctx)
+  var camlInt32 = JS_NewObject(runtime.ctx)
   runtime.setGlobal("Caml_int32", camlInt32)
 
 # Caml_int64 primitives
 proc installCamlInt64*(runtime: Runtime) =
   ## Install Caml_int64
-  let camlInt64 = JS_NewObject(runtime.ctx)
+  var camlInt64 = JS_NewObject(runtime.ctx)
   runtime.setGlobal("Caml_int64", camlInt64)
 
 # Caml_exceptions primitives
 proc installCamlExceptions*(runtime: Runtime) =
   ## Install Caml_exceptions
-  let camlExn = JS_NewObject(runtime.ctx)
+  var camlExn = JS_NewObject(runtime.ctx)
   runtime.setGlobal("Caml_exceptions", camlExn)
 
 # Install all primitives
