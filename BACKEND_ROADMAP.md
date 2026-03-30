@@ -74,7 +74,7 @@ Goal: Build a lightweight, production-ready backend runtime for ReScript that co
 - [x] Exit codes (process.exit())
 - [x] Process ID (process.pid)
 - [x] Platform detection (process.platform)
-- [ ] Child process spawning (future)
+- [x] Child process spawning (execSync)
 - [ ] Signal handling (future)
 
 ## Phase 7: Module System
@@ -187,11 +187,11 @@ server.listen(3000, () => {
 - [x] HTTP server
 - [x] HTTP client
 
-### P1 (Should Have) - Mostly Done
+### P1 (Should Have) - Complete! ✅
 - [x] Environment variables ✅
 - [x] Process arguments ✅
 - [x] TCP sockets ✅
-- [ ] Child processes (next)
+- [x] Child processes ✅
 
 ### P2 (Nice to Have)
 - [ ] npm module loading
