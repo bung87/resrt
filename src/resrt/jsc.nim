@@ -118,6 +118,17 @@ proc qjs_setup_dynamic_import*(ctx: ptr JSContext) {.importc.}
 proc qjs_execute_pending_jobs*(rt: ptr JSRuntime): cint {.importc.}
 proc qjs_is_job_pending*(rt: ptr JSRuntime): cint {.importc.}
 
+# Runtime from context
+proc qjs_get_runtime_ptr_from_context*(ctx: ptr JSContext): ptr JSRuntime {.importc.}
+
+# Additional wrappers
+proc qjs_parse_json*(ctx: ptr JSContext, buf: cstring, buf_len: csize_t, filename: cstring): JSValue {.importc.}
+proc qjs_new_bool*(ctx: ptr JSContext, val: cint): JSValue {.importc.}
+proc qjs_define_property_value_uint32*(ctx: ptr JSContext, this_obj: JSValue, idx: uint32, val: JSValue, flags: cint): cint {.importc.}
+
+# Exception throwing
+proc qjs_throw*(ctx: ptr JSContext, val: JSValue): JSValue {.importc.}
+
 # Bytecode caching
 proc qjs_set_cache_dir*(dir: cstring) {.importc.}
 proc qjs_compile_to_bytecode*(ctx: ptr JSContext, source: cstring, sourceLen: csize_t, 
@@ -184,6 +195,14 @@ template JS_UNDEFINED*(): JSValue = qjs_get_undefined()
 template JS_NULL*(): JSValue = qjs_get_null()
 template JS_TRUE*(): JSValue = qjs_get_true()
 template JS_FALSE*(): JSValue = qjs_get_false()
+
+## QuickJS native functions
+proc JS_ParseJSON*(ctx: ptr JSContext, buf: cstring, buf_len: csize_t, filename: cstring): JSValue {.importc, header: headerquickjs.}
+proc JS_NewError*(ctx: ptr JSContext): JSValue {.importc, header: headerquickjs.}
+proc JS_NewBool*(ctx: ptr JSContext, v: cint): JSValue {.importc, header: headerquickjs.}
+proc JS_DefinePropertyValueUint32*(ctx: ptr JSContext, this_obj: JSValue, idx: uint32, val: JSValue, flags: cint): cint {.importc, header: headerquickjs.}
+
+const JS_PROP_C_W_E* = 0x7  # configurable, writable, enumerable
 
 ## Compatibility aliases
 proc JSGlobalContextCreate*(globalObjectClass: JSClassRef): JSGlobalContextRef =
@@ -321,8 +340,9 @@ proc toString*(str: JSStringRef): string =
   return $str
 
 proc toJSString*(s: string): JSStringRef =
-  ## Convert Nim string to JSStringRef  
-  ## Note: caller must free with JSStringRelease
+  ## Convert Nim string to JSStringRef
+  ## SECURITY: This creates a copy that is NOT auto-freed.
+  ## The caller MUST call JSStringRelease when done.
   if s.len == 0: return ""
   let copy = cast[cstring](allocShared(s.len + 1))
   copyMem(copy, s.cstring, s.len + 1)

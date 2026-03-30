@@ -10,6 +10,30 @@ const
   Version = "0.4.0-quickjs"
   ProgramName = "resrt"
 
+type
+  MessageKind = enum
+    mkInfo, mkError, mkWarning, mkSuccess
+
+proc logMessage(kind: MessageKind, msg: string, useStderr: bool = false) =
+  ## Unified message logging with ANSI colors
+  when defined(windows):
+    let prefix = case kind
+      of mkInfo: "[resrt]"
+      of mkError: "[resrt] Error:"
+      of mkWarning: "[resrt] Warning:"
+      of mkSuccess: "[resrt]"
+    let output = if useStderr or kind in {mkError, mkWarning}: stderr else: stdout
+    output.writeLine &"{prefix} {msg}"
+  else:
+    let (color, prefix) = case kind
+      of mkInfo: ("", "[resrt]")
+      of mkError: ("\e[31m", "[resrt] Error:")
+      of mkWarning: ("\e[33m", "[resrt] Warning:")
+      of mkSuccess: ("\e[32m", "[resrt]")
+    let suffix = if kind != mkInfo: "\e[0m" else: ""
+    let output = if useStderr or kind in {mkError, mkWarning}: stderr else: stdout
+    output.writeLine &"{color}{prefix}{suffix} {msg}"
+
 proc printUsage() =
   echo &"{ProgramName} v{Version}"
   echo ""
@@ -34,25 +58,15 @@ proc printVersion() =
 
 proc printError(msg: string) =
   ## Print error message with helpful formatting
-  when defined(windows):
-    stderr.writeLine &"[resrt] Error: {msg}"
-  else:
-    # Use ANSI colors on Unix-like systems
-    stderr.writeLine &"\e[31m[resrt] Error:\e[0m {msg}"
+  logMessage(mkError, msg, useStderr = true)
 
 proc printWarning(msg: string) =
   ## Print warning message
-  when defined(windows):
-    stderr.writeLine &"[resrt] Warning: {msg}"
-  else:
-    stderr.writeLine &"\e[33m[resrt] Warning:\e[0m {msg}"
+  logMessage(mkWarning, msg, useStderr = true)
 
 proc printSuccess(msg: string) =
   ## Print success message
-  when defined(windows):
-    echo &"[resrt] {msg}"
-  else:
-    echo &"\e[32m[resrt]\e[0m {msg}"
+  logMessage(mkSuccess, msg)
 
 proc runFile(filepath: string, debug: bool = false) =
   ## Run a .res or .js file

@@ -1,162 +1,169 @@
-## File System API for resrt
-##
-## Provides Node.js-compatible fs module with Promise-based async operations
+## File System Module for resrt
 
-import std/[os, strutils, sequtils]
-import runtime, jsc
+import std/[os, strutils]
+import jsc, runtime
 
 proc installFsModule*(runtime: Runtime) =
-  ## Install fs module for file system operations
+  ## Install the fs module into the runtime
+  if runtime == nil or runtime.ctx == nil:
+    raise newException(RuntimeError, "Runtime not initialized")
   
   let ctx = runtime.ctx
-  let fs = JS_NewObject(ctx)
-  let fsObj = cast[JSObjectRef](fs.u.ptr_val)
+  var fsObj = JS_NewObject(ctx)
   
-  # Helper to create a Promise
-  proc createPromise(ctx: JSContextRef, resolveVal: JSValueRef): JSValueRef =
-    let promiseCode = "Promise.resolve(arguments[0])"
-    let fn = JS_Eval(ctx, promiseCode.cstring, promiseCode.len.csize_t, "<promise>", JS_EVAL_TYPE_GLOBAL.int32)
-    if JS_IsException(fn) == 0:
-      let fnObj = JSValue(u: JSValueUnion(ptr_val: fn.u.ptr_val), tag: -1)
-      result = JS_Call(ctx, fn, JS_UNDEFINED(), 1, addr resolveVal)
-      JS_FreeValue(ctx, fn)
-    else:
-      result = JS_UNDEFINED()
+  proc throwFsError(ctx: JSContextRef, msg: string): JSValueRef =
+    # Throw an Error object - returns JS_EXCEPTION which signals an exception
+    let errObj = JS_NewObject(ctx)
+    discard JS_SetPropertyStr(ctx, errObj, "name", JS_NewString(ctx, "Error"))
+    discard JS_SetPropertyStr(ctx, errObj, "message", JS_NewString(ctx, msg.cstring))
+    return qjs_throw(ctx, errObj)
   
-  # fs.readFileSync
-  proc readFileSync(ctx: JSContextRef, function: JSObjectRef, thisObject: JSObjectRef, argCount: csize_t,
-                    args: ptr JSValueRef, exception: ptr JSValueRef): JSValueRef {.cdecl.} =
-    if argCount < 1:
-      return JS_NULL()
+  proc readFileSync(ctx: JSContextRef, this_val: JSValueRef, argc: cint, argv: ptr JSValueRef): JSValueRef {.cdecl.} =
+    if argc < 1:
+      return throwFsError(ctx, "readFileSync requires a path argument")
     
-    let pathStr = cast[ptr UncheckedArray[JSValueRef]](args)[0]
-    let pathJs = JSValueToStringCopy(ctx, pathStr, exception)
-    let path = pathJs.toString
-    JSStringRelease(pathJs)
+    var cstr = JS_ToCString(ctx, cast[ptr UncheckedArray[JSValue]](argv)[0])
+    if cstr == nil:
+      return throwFsError(ctx, "Invalid path argument")
+    
+    let path = $cstr
+    JS_FreeCString(ctx, cstr)
+    
+    if not fileExists(path):
+      return throwFsError(ctx, "ENOENT: no such file or directory: '" & path & "'")
     
     try:
       let content = readFile(path)
-      let jsStr = content.toJSString
-      result = JSValueMakeString(ctx, jsStr)
-      JSStringRelease(jsStr)
-    except:
-      result = JS_NULL()
+      return JS_NewString(ctx, content.cstring)
+    except IOError as e:
+      return throwFsError(ctx, e.msg)
   
-  let rfsName = "readFileSync".toJSString
-  let rfsFunc = JSObjectMakeFunctionWithCallback(ctx, rfsName, cast[pointer](readFileSync))
-  JSObjectSetProperty(ctx, fsObj, rfsName, rfsFunc.toJSValue, 0, cast[ptr JSValueRef](nil))
-  JSStringRelease(rfsName)
+  proc readFileSyncWrapper(ctx: JSContextRef, this_val: JSValueRef, argc: cint, argv: ptr JSValueRef): JSValueRef {.cdecl.} =
+    return readFileSync(ctx, this_val, argc, argv)
   
-  # fs.writeFileSync
-  proc writeFileSync(ctx: JSContextRef, function: JSObjectRef, thisObject: JSObjectRef, argCount: csize_t,
-                     args: ptr JSValueRef, exception: ptr JSValueRef): JSValueRef {.cdecl.} =
-    if argCount < 2:
-      return JS_UNDEFINED()
+  var readFileFunc = JS_NewCFunction(ctx, readFileSyncWrapper, "readFileSync", 1)
+  discard JS_SetPropertyStr(ctx, fsObj, "readFileSync", readFileFunc)
+  
+  proc writeFileSync(ctx: JSContextRef, this_val: JSValueRef, argc: cint, argv: ptr JSValueRef): JSValueRef {.cdecl.} =
+    if argc < 2:
+      return throwFsError(ctx, "writeFileSync requires path and data arguments")
     
-    let pathStr = cast[ptr UncheckedArray[JSValueRef]](args)[0]
-    let dataStr = cast[ptr UncheckedArray[JSValueRef]](args)[1]
+    let args = cast[ptr UncheckedArray[JSValue]](argv)
     
-    let pathJs = JSValueToStringCopy(ctx, pathStr, exception)
-    let path = pathJs.toString
-    JSStringRelease(pathJs)
+    var cstr = JS_ToCString(ctx, args[0])
+    if cstr == nil:
+      return throwFsError(ctx, "Invalid path argument")
+    let path = $cstr
+    JS_FreeCString(ctx, cstr)
     
-    let dataJs = JSValueToStringCopy(ctx, dataStr, exception)
-    let data = dataJs.toString
-    JSStringRelease(dataJs)
+    var dataCstr = JS_ToCString(ctx, args[1])
+    if dataCstr == nil:
+      return throwFsError(ctx, "Invalid data argument")
+    let data = $dataCstr
+    JS_FreeCString(ctx, dataCstr)
     
     try:
       writeFile(path, data)
-    except:
-      discard
-    
-    return JS_UNDEFINED()
+      return JS_UNDEFINED()
+    except IOError as e:
+      return throwFsError(ctx, e.msg)
   
-  let wfsName = "writeFileSync".toJSString
-  let wfsFunc = JSObjectMakeFunctionWithCallback(ctx, wfsName, cast[pointer](writeFileSync))
-  JSObjectSetProperty(ctx, fsObj, wfsName, wfsFunc.toJSValue, 0, cast[ptr JSValueRef](nil))
-  JSStringRelease(wfsName)
+  proc writeFileSyncWrapper(ctx: JSContextRef, this_val: JSValueRef, argc: cint, argv: ptr JSValueRef): JSValueRef {.cdecl.} =
+    return writeFileSync(ctx, this_val, argc, argv)
   
-  # fs.existsSync
-  proc existsSync(ctx: JSContextRef, function: JSObjectRef, thisObject: JSObjectRef, argCount: csize_t,
-                  args: ptr JSValueRef, exception: ptr JSValueRef): JSValueRef {.cdecl.} =
-    if argCount < 1:
+  var writeFileFunc = JS_NewCFunction(ctx, writeFileSyncWrapper, "writeFileSync", 2)
+  discard JS_SetPropertyStr(ctx, fsObj, "writeFileFunc", writeFileFunc)
+  
+  proc existsSync(ctx: JSContextRef, this_val: JSValueRef, argc: cint, argv: ptr JSValueRef): JSValueRef {.cdecl.} =
+    if argc < 1:
       return JS_FALSE()
     
-    let pathStr = cast[ptr UncheckedArray[JSValueRef]](args)[0]
-    let pathJs = JSValueToStringCopy(ctx, pathStr, exception)
-    let path = pathJs.toString
-    JSStringRelease(pathJs)
+    var cstr = JS_ToCString(ctx, cast[ptr UncheckedArray[JSValue]](argv)[0])
+    if cstr == nil:
+      return JS_FALSE()
     
-    return JSValueMakeBoolean(ctx, fileExists(path))
-  
-  let esName = "existsSync".toJSString
-  let esFunc = JSObjectMakeFunctionWithCallback(ctx, esName, cast[pointer](existsSync))
-  JSObjectSetProperty(ctx, fsObj, esName, esFunc.toJSValue, 0, cast[ptr JSValueRef](nil))
-  JSStringRelease(esName)
-  
-  # fs.mkdirSync
-  proc mkdirSync(ctx: JSContextRef, function: JSObjectRef, thisObject: JSObjectRef, argCount: csize_t,
-                 args: ptr JSValueRef, exception: ptr JSValueRef): JSValueRef {.cdecl.} =
-    if argCount < 1:
-      return JS_UNDEFINED()
+    let path = $cstr
+    JS_FreeCString(ctx, cstr)
     
-    let pathStr = cast[ptr UncheckedArray[JSValueRef]](args)[0]
-    let pathJs = JSValueToStringCopy(ctx, pathStr, exception)
-    let path = pathJs.toString
-    JSStringRelease(pathJs)
+    return qjs_new_bool(ctx, if fileExists(path) or dirExists(path): 1 else: 0)
+  
+  proc existsSyncWrapper(ctx: JSContextRef, this_val: JSValueRef, argc: cint, argv: ptr JSValueRef): JSValueRef {.cdecl.} =
+    return existsSync(ctx, this_val, argc, argv)
+  
+  var existsFunc = JS_NewCFunction(ctx, existsSyncWrapper, "existsSync", 1)
+  discard JS_SetPropertyStr(ctx, fsObj, "existsSync", existsFunc)
+  
+  proc mkdirSync(ctx: JSContextRef, this_val: JSValueRef, argc: cint, argv: ptr JSValueRef): JSValueRef {.cdecl.} =
+    if argc < 1:
+      return throwFsError(ctx, "mkdirSync requires a path argument")
+    
+    var cstr = JS_ToCString(ctx, cast[ptr UncheckedArray[JSValue]](argv)[0])
+    if cstr == nil:
+      return throwFsError(ctx, "Invalid path argument")
+    
+    let path = $cstr
+    JS_FreeCString(ctx, cstr)
     
     try:
       createDir(path)
-    except:
-      discard
-    
-    return JS_UNDEFINED()
+      return JS_UNDEFINED()
+    except OSError as e:
+      return throwFsError(ctx, e.msg)
   
-  let msName = "mkdirSync".toJSString
-  let msFunc = JSObjectMakeFunctionWithCallback(ctx, msName, cast[pointer](mkdirSync))
-  JSObjectSetProperty(ctx, fsObj, msName, msFunc.toJSValue, 0, cast[ptr JSValueRef](nil))
-  JSStringRelease(msName)
+  proc mkdirSyncWrapper(ctx: JSContextRef, this_val: JSValueRef, argc: cint, argv: ptr JSValueRef): JSValueRef {.cdecl.} =
+    return mkdirSync(ctx, this_val, argc, argv)
   
-  # fs.readdirSync
-  proc readdirSync(ctx: JSContextRef, function: JSObjectRef, thisObject: JSObjectRef, argCount: csize_t,
-                   args: ptr JSValueRef, exception: ptr JSValueRef): JSValueRef {.cdecl.} =
-    if argCount < 1:
-      return JSObjectMakeArray(ctx, 0, cast[ptr JSValueRef](nil), exception).toJSValue
+  var mkdirFunc = JS_NewCFunction(ctx, mkdirSyncWrapper, "mkdirSync", 1)
+  discard JS_SetPropertyStr(ctx, fsObj, "mkdirSync", mkdirFunc)
+  
+  proc readdirSync(ctx: JSContextRef, this_val: JSValueRef, argc: cint, argv: ptr JSValueRef): JSValueRef {.cdecl.} =
+    if argc < 1:
+      return throwFsError(ctx, "readdirSync requires a path argument")
     
-    let pathStr = cast[ptr UncheckedArray[JSValueRef]](args)[0]
-    let pathJs = JSValueToStringCopy(ctx, pathStr, exception)
-    let path = pathJs.toString
-    JSStringRelease(pathJs)
+    var cstr = JS_ToCString(ctx, cast[ptr UncheckedArray[JSValue]](argv)[0])
+    if cstr == nil:
+      return throwFsError(ctx, "Invalid path argument")
+    
+    let path = $cstr
+    JS_FreeCString(ctx, cstr)
+    
+    if not dirExists(path):
+      return throwFsError(ctx, "ENOENT: directory does not exist: '" & path & "'")
     
     try:
-      let files = toSeq(walkDir(path))
-      let arr = JSObjectMakeArray(ctx, 0, cast[ptr JSValueRef](nil), exception)
-      
-      for i, file in files:
-        let name = file.path.extractFilename
-        let jsName = name.toJSString
-        let jsStr = JSValueMakeString(ctx, jsName)
-        JSObjectSetPropertyAtIndex(ctx, arr, cuint(i), jsStr, exception)
-        JSStringRelease(jsName)
-      
-      return arr.toJSValue
-    except:
-      return JSObjectMakeArray(ctx, 0, cast[ptr JSValueRef](nil), exception).toJSValue
+      let entries = getCurrentDir() / path  # Get absolute path
+      var arr = JS_NewArray(ctx)
+      var i = 0
+      for kind, name in walkDir(path):
+        var nameVal = JS_NewString(ctx, name.cstring)
+        discard qjs_define_property_value_uint32(ctx, arr, cast[uint32](i), nameVal, JS_PROP_C_W_E)
+        inc i
+      return arr
+    except OSError as e:
+      return throwFsError(ctx, e.msg)
   
-  let rdsName = "readdirSync".toJSString
-  let rdsFunc = JSObjectMakeFunctionWithCallback(ctx, rdsName, cast[pointer](readdirSync))
-  JSObjectSetProperty(ctx, fsObj, rdsName, rdsFunc.toJSValue, 0, cast[ptr JSValueRef](nil))
-  JSStringRelease(rdsName)
+  proc readdirSyncWrapper(ctx: JSContextRef, this_val: JSValueRef, argc: cint, argv: ptr JSValueRef): JSValueRef {.cdecl.} =
+    return readdirSync(ctx, this_val, argc, argv)
   
-  # fs.promises - Promise-based async API (injected via JavaScript)
+  var readdirFunc = JS_NewCFunction(ctx, readdirSyncWrapper, "readdirSync", 1)
+  discard JS_SetPropertyStr(ctx, fsObj, "readdirSync", readdirFunc)
+  
+  var promisesObj = JS_NewObject(ctx)
+  
   let promisesCode = """
-fs.promises = {
-  readFile: function(path) {
+({
+  readFile: function(path, options) {
+    var encoding = options && options.encoding;
     return new Promise(function(resolve, reject) {
       try {
         var content = fs.readFileSync(path);
-        if (content === null) {
-          reject(new Error('File not found: ' + path));
+        if (encoding === 'base64') {
+          var bytes = new TextEncoder().encode(content);
+          var binStr = '';
+          for (var i = 0; i < bytes.length; i++) {
+            binStr += String.fromCharCode(bytes[i]);
+          }
+          resolve(btoa(binStr));
         } else {
           resolve(content);
         }
@@ -165,7 +172,7 @@ fs.promises = {
       }
     });
   },
-  writeFile: function(path, data) {
+  writeFile: function(path, data, options) {
     return new Promise(function(resolve, reject) {
       try {
         fs.writeFileSync(path, data);
@@ -174,20 +181,22 @@ fs.promises = {
         reject(e);
       }
     });
-  },
-  mkdir: function(path) {
-    return new Promise(function(resolve, reject) {
-      try {
-        fs.mkdirSync(path);
-        resolve(undefined);
-      } catch (e) {
-        reject(e);
-      }
-    });
   }
-};
+})
 """
-  runtime.setGlobal("fs", fs)
+  let promResult = JS_Eval(ctx, promisesCode.cstring, promisesCode.len.csize_t, "<fs_promises>", JS_EVAL_TYPE_GLOBAL.int32)
+  if JS_IsException(promResult) == 0:
+    JS_FreeValue(ctx, promisesObj)
+    promisesObj = promResult
+  else:
+    JS_FreeValue(ctx, promResult)
   
-  # Inject fs.promises after fs is set as global
-  discard JS_Eval(ctx, promisesCode.cstring, promisesCode.len.csize_t, "<fs-promises>", JS_EVAL_TYPE_GLOBAL.int32)
+  discard JS_SetPropertyStr(ctx, fsObj, "promises", promisesObj)
+  
+  var global = JS_GetGlobalObject(ctx)
+  discard JS_SetPropertyStr(ctx, global, "__fs", fsObj)
+  JS_FreeValue(ctx, global)
+  
+  let initCode = "var fs = __fs;"
+  let initResult = JS_Eval(ctx, initCode.cstring, initCode.len.csize_t, "<fs_init>", JS_EVAL_TYPE_GLOBAL.int32)
+  JS_FreeValue(ctx, initResult)

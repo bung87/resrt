@@ -749,3 +749,30 @@ JSValue qjs_compile_and_cache(JSContext* ctx, const char* source, size_t source_
     free(cache_path);
     return ret;
 }
+
+/* ==================== Runtime Context Utility ==================== */
+
+/* Get runtime pointer from context */
+JSRuntime* qjs_get_runtime_ptr_from_context(JSContext* ctx) {
+    return JS_GetRuntime(ctx);
+}
+
+/* Parse JSON */
+JSValue qjs_parse_json(JSContext* ctx, const char* buf, size_t buf_len, const char* filename) {
+    return JS_ParseJSON(ctx, buf, buf_len, filename);
+}
+
+/* Create a new boolean value */
+JSValue qjs_new_bool(JSContext* ctx, int val) {
+    return JS_NewBool(ctx, val);
+}
+
+/* Define property on array */
+int qjs_define_property_value_uint32(JSContext* ctx, JSValue this_obj, uint32_t idx, JSValue val, int flags) {
+    return JS_DefinePropertyValueUint32(ctx, this_obj, idx, val, flags);
+}
+
+/* Throw an exception */
+JSValue qjs_throw(JSContext* ctx, JSValue obj) {
+    return JS_Throw(ctx, obj);
+}

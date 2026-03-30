@@ -1,242 +1,341 @@
-## HTTP API for resrt
-##
-## Provides Promise-based HTTP client with real network requests
+## HTTP Module for resrt
 
-import std/[strutils, tables, httpclient, json, uri, options]
-import runtime, jsc
+import std/[httpclient, asyncdispatch, strutils, json, tables, options, uri, os]
+import jsc, runtime
 
-# Thread-local HTTP client (created on demand)
-var gHttpClient: HttpClient
+# Thread-local HTTP client (replaces global mutable state)
+var gHttpClient {.threadvar.}: HttpClient
 
-proc getHttpClient(): HttpClient =
-  ## Get or create the HTTP client
+proc getThreadHttpClient(): HttpClient =
+  ## Get or create thread-local HTTP client
   if gHttpClient == nil:
     gHttpClient = newHttpClient()
     gHttpClient.headers = newHttpHeaders({
-      "User-Agent": "resrt/0.4.0"
+      "User-Agent": "resrt/0.1.0"
     })
   return gHttpClient
 
-proc makeRequest(ctx: JSContextRef, httpMethod: string, url: string, 
-                 body: string = "", headers: HttpHeaders = nil): JSValueRef =
+proc makeRequest*(runtime: Runtime, ctx: JSContextRef, httpMethod: string, url: string, 
+                  body: string = "", headers: Option[HttpHeaders] = none(HttpHeaders)): JSValueRef =
   ## Make an HTTP request and return a Promise
   
-  let client = getHttpClient()
+  let client = getThreadHttpClient()
+  
+  if headers.isSome:
+    for key, value in headers.get:
+      client.headers[key] = value
+  
+  var responseStr: string
+  var success = true
+  var errorMsg = ""
   
   try:
-    var response: Response
-    
     case httpMethod.toUpperAscii()
     of "GET":
-      response = client.get(url)
+      responseStr = client.getContent(url)
     of "POST":
-      let actualBody = if body.len > 0: body else: ""
-      # Set content type header if body looks like JSON
-      if actualBody.len > 0 and (actualBody[0] == '{' or actualBody[0] == '['):
-        client.headers = newHttpHeaders({"Content-Type": "application/json"})
-      response = client.post(url, actualBody)
+      responseStr = client.postContent(url, body)
     of "PUT":
-      if body.len > 0 and (body[0] == '{' or body[0] == '['):
-        client.headers = newHttpHeaders({"Content-Type": "application/json"})
-      response = client.put(url, body)
+      responseStr = client.putContent(url, body)
     of "DELETE":
-      response = client.delete(url)
-    of "HEAD":
-      response = client.head(url)
+      responseStr = client.deleteContent(url)
+    of "PATCH":
+      responseStr = client.request(url, httpMethod = "PATCH", body = body).body
     else:
-      # Return rejected promise for unsupported method
-      let rejectCode = "Promise.reject(new Error('Unsupported HTTP method: " & httpMethod & "'))"
-      return JS_Eval(ctx, rejectCode.cstring, rejectCode.len.csize_t, "<http>", JS_EVAL_TYPE_GLOBAL.int32)
+      responseStr = client.request(url, httpMethod = httpMethod).body
+  except HttpRequestError as e:
+    success = false
+    errorMsg = e.msg
+    responseStr = ""
+  except CatchableError as e:
+    success = false
+    errorMsg = e.msg
+    responseStr = ""
+  
+  # Create response object using QuickJS API (not string concatenation)
+  let responseObj = JS_NewObject(ctx)
+  
+  # Set _body property
+  let bodyVal = JS_NewString(ctx, responseStr.cstring)
+  discard JS_SetPropertyStr(ctx, responseObj, "_body", bodyVal)
+  
+  # Set ok property
+  let okVal = JSValueMakeBoolean(ctx, success)
+  discard JS_SetPropertyStr(ctx, responseObj, "ok", okVal)
+  
+  # Set status property
+  let statusVal = JS_NewInt32(ctx, if success: 200 else: 0)
+  discard JS_SetPropertyStr(ctx, responseObj, "status", statusVal)
+  
+  # Set statusText property
+  let statusTextStr = if success: "OK" else: errorMsg
+  let statusTextVal = JS_NewString(ctx, statusTextStr.cstring)
+  discard JS_SetPropertyStr(ctx, responseObj, "statusText", statusTextVal)
+  
+  # Create text() method
+  proc textMethod(ctx: JSContextRef, thisVal: JSValueRef, argc: cint, argv: ptr JSValueRef): JSValueRef {.cdecl.} =
+    let bodyProp = JS_GetPropertyStr(ctx, thisVal, "_body")
+    var cstr = JS_ToCString(ctx, bodyProp)
+    var bodyStr = if cstr != nil: $cstr else: ""
+    JS_FreeCString(ctx, cstr)
+    JS_FreeValue(ctx, bodyProp)
+    return JS_NewString(ctx, bodyStr.cstring)
+  
+  proc textMethodWrapper(ctx: JSContextRef, thisVal: JSValueRef, argc: cint, argv: ptr JSValueRef): JSValueRef {.cdecl.} =
+    return textMethod(ctx, thisVal, argc, argv)
+  
+  let textFunc = JS_NewCFunction(ctx, textMethodWrapper, "text", 0)
+  discard JS_SetPropertyStr(ctx, responseObj, "text", textFunc)
+  
+  # Create json() method
+  proc jsonMethod(ctx: JSContextRef, thisVal: JSValueRef, argc: cint, argv: ptr JSValueRef): JSValueRef {.cdecl.} =
+    let bodyProp = JS_GetPropertyStr(ctx, thisVal, "_body")
+    var cstr = JS_ToCString(ctx, bodyProp)
+    var bodyStr = if cstr != nil: $cstr else: ""
+    JS_FreeCString(ctx, cstr)
+    JS_FreeValue(ctx, bodyProp)
     
-    # Build response object
-    let status = response.status
-    let statusCode = response.code
-    let bodyContent = response.body
-    let contentTypeValues = response.headers.getOrDefault("Content-Type")
-    let contentType = if contentTypeValues.len > 0: $contentTypeValues[0] else: ""
-    
-    # Create response object wrapped in resolved Promise
-    # Store body in a variable to avoid escaping issues
-    let bodyEscaped = bodyContent
-      .replace("\\", "\\\\")  # Escape backslashes first
-      .replace("'", "\\'")    # Escape single quotes
-      .replace("\n", "\\n")   # Escape newlines
-      .replace("\r", "\\r")   # Escape carriage returns
-    
-    var responseCode = "Promise.resolve({" &
-      "ok: " & (if statusCode.int >= 200 and statusCode.int < 300: "true" else: "false") & ", " &
-      "status: " & $statusCode.int & ", " &
-      "statusText: '" & status.replace("'", "\\'") & "', " &
-      "url: '" & url.replace("'", "\\'") & "', " &
-      "headers: new Map(), " &
-      "_body: '" & bodyEscaped & "', " &
-      "text: function() { return Promise.resolve(this._body); }, " &
-      "json: function() { return Promise.resolve(JSON.parse(this._body)); }" &
-    "})"
-    
-    return JS_Eval(ctx, responseCode.cstring, responseCode.len.csize_t, "<http>", JS_EVAL_TYPE_GLOBAL.int32)
-    
-  except Exception as e:
-    # Return rejected promise on error
-    let errorMsg = e.msg.replace("'", "\\'")
-    let rejectCode = "Promise.reject(new Error('HTTP request failed: " & errorMsg & "'))"
-    return JS_Eval(ctx, rejectCode.cstring, rejectCode.len.csize_t, "<http>", JS_EVAL_TYPE_GLOBAL.int32)
+    # Parse JSON using QuickJS
+    return qjs_parse_json(ctx, bodyStr.cstring, bodyStr.len.csize_t, "<response>")
+  
+  proc jsonMethodWrapper(ctx: JSContextRef, thisVal: JSValueRef, argc: cint, argv: ptr JSValueRef): JSValueRef {.cdecl.} =
+    return jsonMethod(ctx, thisVal, argc, argv)
+  
+  let jsonFunc = JS_NewCFunction(ctx, jsonMethodWrapper, "json", 0)
+  discard JS_SetPropertyStr(ctx, responseObj, "json", jsonFunc)
+  
+  # Create Promise.resolve(responseObj) or Promise.reject(error)
+  let global = JS_GetGlobalObject(ctx)
+  let promiseCtor = JS_GetPropertyStr(ctx, global, "Promise")
+  let resolveFunc = JS_GetPropertyStr(ctx, promiseCtor, "resolve")
+  let rejectFunc = JS_GetPropertyStr(ctx, promiseCtor, "reject")
+  
+  var result: JSValueRef
+  if success:
+    var args = [responseObj]
+    result = JS_Call(ctx, resolveFunc, JS_NULL(), 1, addr args[0])
+  else:
+    let errorObj = JS_NewObject(ctx)
+    discard JS_SetPropertyStr(ctx, errorObj, "name", JS_NewString(ctx, "Error"))
+    discard JS_SetPropertyStr(ctx, errorObj, "message", JS_NewString(ctx, errorMsg.cstring))
+    var args = [errorObj]
+    result = JS_Call(ctx, rejectFunc, JS_NULL(), 1, addr args[0])
+  
+  JS_FreeValue(ctx, resolveFunc)
+  JS_FreeValue(ctx, rejectFunc)
+  JS_FreeValue(ctx, promiseCtor)
+  JS_FreeValue(ctx, global)
+  JS_FreeValue(ctx, responseObj)
+  
+  return result
 
 proc installHttpModule*(runtime: Runtime) =
-  ## Install http module for HTTP operations
+  ## Install the http module and fetch API
+  if runtime == nil or runtime.ctx == nil:
+    raise newException(RuntimeError, "Runtime not initialized")
   
   let ctx = runtime.ctx
-  let http = JS_NewObject(ctx)
-  let httpObj = cast[JSObjectRef](http.u.ptr_val)
+  var httpObj = JS_NewObject(ctx)
   
-  # http.get - Promise-based GET request
-  proc httpGet(ctx: JSContextRef, function: JSObjectRef, thisObject: JSObjectRef, argCount: csize_t,
-               args: ptr JSValueRef, exception: ptr JSValueRef): JSValueRef {.cdecl.} =
+  # http.get(url)
+  proc httpGet(ctx: JSContextRef, thisVal: JSValueRef, argc: cint, argv: ptr JSValueRef): JSValueRef {.cdecl.} =
+    if argc < 1:
+      let err = JS_NewObject(ctx)
+      discard JS_SetPropertyStr(ctx, err, "name", JS_NewString(ctx, "Error"))
+      discard JS_SetPropertyStr(ctx, err, "message", JS_NewString(ctx, "http.get requires a URL"))
+      let rejectArgs = [err]
+      let global = JS_GetGlobalObject(ctx)
+      let promiseCtor = JS_GetPropertyStr(ctx, global, "Promise")
+      let rejectFunc = JS_GetPropertyStr(ctx, promiseCtor, "reject")
+      let result = JS_Call(ctx, rejectFunc, JS_NULL(), 1, addr rejectArgs[0])
+      JS_FreeValue(ctx, rejectFunc)
+      JS_FreeValue(ctx, promiseCtor)
+      JS_FreeValue(ctx, global)
+      JS_FreeValue(ctx, err)
+      return result
     
-    if argCount < 1:
-      let rejectCode = "Promise.reject(new Error('URL required'))"
-      return JS_Eval(ctx, rejectCode.cstring, rejectCode.len.csize_t, "<http>", JS_EVAL_TYPE_GLOBAL.int32)
+    var cstr = JS_ToCString(ctx, cast[ptr UncheckedArray[JSValue]](argv)[0])
+    let url = if cstr != nil: $cstr else: ""
+    JS_FreeCString(ctx, cstr)
     
-    let urlStr = cast[ptr UncheckedArray[JSValueRef]](args)[0]
-    let urlJs = JSValueToStringCopy(ctx, urlStr, exception)
-    let url = urlJs.toString
-    JSStringRelease(urlJs)
-    
-    return makeRequest(ctx, "GET", url)
+    # Get runtime from context
+    let rtPtr = qjs_get_runtime_ptr_from_context(ctx)
+    let rt = Runtime(ctx: ctx, rt: rtPtr, baseDir: "")
+    return makeRequest(rt, ctx, "GET", url)
   
-  let getName = "get".toJSString
-  let getFunc = JSObjectMakeFunctionWithCallback(ctx, getName, cast[pointer](httpGet))
-  JSObjectSetProperty(ctx, httpObj, getName, getFunc.toJSValue, 0, cast[ptr JSValueRef](nil))
-  JSStringRelease(getName)
+  proc httpGetWrapper(ctx: JSContextRef, thisVal: JSValueRef, argc: cint, argv: ptr JSValueRef): JSValueRef {.cdecl.} =
+    return httpGet(ctx, thisVal, argc, argv)
   
-  # http.post - Promise-based POST request
-  proc httpPost(ctx: JSContextRef, function: JSObjectRef, thisObject: JSObjectRef, argCount: csize_t,
-                args: ptr JSValueRef, exception: ptr JSValueRef): JSValueRef {.cdecl.} =
+  let getFunc = JS_NewCFunction(ctx, httpGetWrapper, "get", 1)
+  discard JS_SetPropertyStr(ctx, httpObj, "get", getFunc)
+  
+  # http.post(url, body, options)
+  proc httpPost(ctx: JSContextRef, thisVal: JSValueRef, argc: cint, argv: ptr JSValueRef): JSValueRef {.cdecl.} =
+    if argc < 1:
+      let err = JS_NewObject(ctx)
+      discard JS_SetPropertyStr(ctx, err, "name", JS_NewString(ctx, "Error"))
+      discard JS_SetPropertyStr(ctx, err, "message", JS_NewString(ctx, "http.post requires a URL"))
+      let rejectArgs = [err]
+      let global = JS_GetGlobalObject(ctx)
+      let promiseCtor = JS_GetPropertyStr(ctx, global, "Promise")
+      let rejectFunc = JS_GetPropertyStr(ctx, promiseCtor, "reject")
+      let result = JS_Call(ctx, rejectFunc, JS_NULL(), 1, addr rejectArgs[0])
+      JS_FreeValue(ctx, rejectFunc)
+      JS_FreeValue(ctx, promiseCtor)
+      JS_FreeValue(ctx, global)
+      JS_FreeValue(ctx, err)
+      return result
     
-    if argCount < 1:
-      let rejectCode = "Promise.reject(new Error('URL required'))"
-      return JS_Eval(ctx, rejectCode.cstring, rejectCode.len.csize_t, "<http>", JS_EVAL_TYPE_GLOBAL.int32)
-    
-    let urlStr = cast[ptr UncheckedArray[JSValueRef]](args)[0]
-    let urlJs = JSValueToStringCopy(ctx, urlStr, exception)
-    let url = urlJs.toString
-    JSStringRelease(urlJs)
+    let args = cast[ptr UncheckedArray[JSValue]](argv)
+    var cstr = JS_ToCString(ctx, args[0])
+    let url = if cstr != nil: $cstr else: ""
+    JS_FreeCString(ctx, cstr)
     
     var body = ""
-    if argCount >= 2:
-      let bodyStr = cast[ptr UncheckedArray[JSValueRef]](args)[1]
-      let bodyJs = JSValueToStringCopy(ctx, bodyStr, exception)
-      body = bodyJs.toString
-      JSStringRelease(bodyJs)
+    if argc >= 2:
+      var bodyCstr = JS_ToCString(ctx, args[1])
+      body = if bodyCstr != nil: $bodyCstr else: ""
+      JS_FreeCString(ctx, bodyCstr)
     
-    return makeRequest(ctx, "POST", url, body)
+    let rtPtr = qjs_get_runtime_ptr_from_context(ctx)
+    let rt = Runtime(ctx: ctx, rt: rtPtr, baseDir: "")
+    return makeRequest(rt, ctx, "POST", url, body)
   
-  let postName = "post".toJSString
-  let postFunc = JSObjectMakeFunctionWithCallback(ctx, postName, cast[pointer](httpPost))
-  JSObjectSetProperty(ctx, httpObj, postName, postFunc.toJSValue, 0, cast[ptr JSValueRef](nil))
-  JSStringRelease(postName)
+  proc httpPostWrapper(ctx: JSContextRef, thisVal: JSValueRef, argc: cint, argv: ptr JSValueRef): JSValueRef {.cdecl.} =
+    return httpPost(ctx, thisVal, argc, argv)
   
-  # http.put - Promise-based PUT request
-  proc httpPut(ctx: JSContextRef, function: JSObjectRef, thisObject: JSObjectRef, argCount: csize_t,
-               args: ptr JSValueRef, exception: ptr JSValueRef): JSValueRef {.cdecl.} =
+  let postFunc = JS_NewCFunction(ctx, httpPostWrapper, "post", 2)
+  discard JS_SetPropertyStr(ctx, httpObj, "post", postFunc)
+  
+  # http.put(url, body)
+  proc httpPut(ctx: JSContextRef, thisVal: JSValueRef, argc: cint, argv: ptr JSValueRef): JSValueRef {.cdecl.} =
+    if argc < 1:
+      let err = JS_NewObject(ctx)
+      discard JS_SetPropertyStr(ctx, err, "name", JS_NewString(ctx, "Error"))
+      discard JS_SetPropertyStr(ctx, err, "message", JS_NewString(ctx, "http.put requires a URL"))
+      let rejectArgs = [err]
+      let global = JS_GetGlobalObject(ctx)
+      let promiseCtor = JS_GetPropertyStr(ctx, global, "Promise")
+      let rejectFunc = JS_GetPropertyStr(ctx, promiseCtor, "reject")
+      let result = JS_Call(ctx, rejectFunc, JS_NULL(), 1, addr rejectArgs[0])
+      JS_FreeValue(ctx, rejectFunc)
+      JS_FreeValue(ctx, promiseCtor)
+      JS_FreeValue(ctx, global)
+      JS_FreeValue(ctx, err)
+      return result
     
-    if argCount < 1:
-      let rejectCode = "Promise.reject(new Error('URL required'))"
-      return JS_Eval(ctx, rejectCode.cstring, rejectCode.len.csize_t, "<http>", JS_EVAL_TYPE_GLOBAL.int32)
-    
-    let urlStr = cast[ptr UncheckedArray[JSValueRef]](args)[0]
-    let urlJs = JSValueToStringCopy(ctx, urlStr, exception)
-    let url = urlJs.toString
-    JSStringRelease(urlJs)
+    let args = cast[ptr UncheckedArray[JSValue]](argv)
+    var cstr = JS_ToCString(ctx, args[0])
+    let url = if cstr != nil: $cstr else: ""
+    JS_FreeCString(ctx, cstr)
     
     var body = ""
-    if argCount >= 2:
-      let bodyStr = cast[ptr UncheckedArray[JSValueRef]](args)[1]
-      let bodyJs = JSValueToStringCopy(ctx, bodyStr, exception)
-      body = bodyJs.toString
-      JSStringRelease(bodyJs)
+    if argc >= 2:
+      var bodyCstr = JS_ToCString(ctx, args[1])
+      body = if bodyCstr != nil: $bodyCstr else: ""
+      JS_FreeCString(ctx, bodyCstr)
     
-    return makeRequest(ctx, "PUT", url, body)
+    let rtPtr = qjs_get_runtime_ptr_from_context(ctx)
+    let rt = Runtime(ctx: ctx, rt: rtPtr, baseDir: "")
+    return makeRequest(rt, ctx, "PUT", url, body)
   
-  let putName = "put".toJSString
-  let putFunc = JSObjectMakeFunctionWithCallback(ctx, putName, cast[pointer](httpPut))
-  JSObjectSetProperty(ctx, httpObj, putName, putFunc.toJSValue, 0, cast[ptr JSValueRef](nil))
-  JSStringRelease(putName)
+  proc httpPutWrapper(ctx: JSContextRef, thisVal: JSValueRef, argc: cint, argv: ptr JSValueRef): JSValueRef {.cdecl.} =
+    return httpPut(ctx, thisVal, argc, argv)
   
-  # http.delete - Promise-based DELETE request
-  proc httpDelete(ctx: JSContextRef, function: JSObjectRef, thisObject: JSObjectRef, argCount: csize_t,
-                  args: ptr JSValueRef, exception: ptr JSValueRef): JSValueRef {.cdecl.} =
-    
-    if argCount < 1:
-      let rejectCode = "Promise.reject(new Error('URL required'))"
-      return JS_Eval(ctx, rejectCode.cstring, rejectCode.len.csize_t, "<http>", JS_EVAL_TYPE_GLOBAL.int32)
-    
-    let urlStr = cast[ptr UncheckedArray[JSValueRef]](args)[0]
-    let urlJs = JSValueToStringCopy(ctx, urlStr, exception)
-    let url = urlJs.toString
-    JSStringRelease(urlJs)
-    
-    return makeRequest(ctx, "DELETE", url)
+  let putFunc = JS_NewCFunction(ctx, httpPutWrapper, "put", 2)
+  discard JS_SetPropertyStr(ctx, httpObj, "put", putFunc)
   
-  let delName = "delete".toJSString
-  let delFunc = JSObjectMakeFunctionWithCallback(ctx, delName, cast[pointer](httpDelete))
-  JSObjectSetProperty(ctx, httpObj, delName, delFunc.toJSValue, 0, cast[ptr JSValueRef](nil))
-  JSStringRelease(delName)
+  # http.delete(url)
+  proc httpDelete(ctx: JSContextRef, thisVal: JSValueRef, argc: cint, argv: ptr JSValueRef): JSValueRef {.cdecl.} =
+    if argc < 1:
+      let err = JS_NewObject(ctx)
+      discard JS_SetPropertyStr(ctx, err, "name", JS_NewString(ctx, "Error"))
+      discard JS_SetPropertyStr(ctx, err, "message", JS_NewString(ctx, "http.delete requires a URL"))
+      let rejectArgs = [err]
+      let global = JS_GetGlobalObject(ctx)
+      let promiseCtor = JS_GetPropertyStr(ctx, global, "Promise")
+      let rejectFunc = JS_GetPropertyStr(ctx, promiseCtor, "reject")
+      let result = JS_Call(ctx, rejectFunc, JS_NULL(), 1, addr rejectArgs[0])
+      JS_FreeValue(ctx, rejectFunc)
+      JS_FreeValue(ctx, promiseCtor)
+      JS_FreeValue(ctx, global)
+      JS_FreeValue(ctx, err)
+      return result
+    
+    var cstr = JS_ToCString(ctx, cast[ptr UncheckedArray[JSValue]](argv)[0])
+    let url = if cstr != nil: $cstr else: ""
+    JS_FreeCString(ctx, cstr)
+    
+    let rtPtr = qjs_get_runtime_ptr_from_context(ctx)
+    let rt = Runtime(ctx: ctx, rt: rtPtr, baseDir: "")
+    return makeRequest(rt, ctx, "DELETE", url)
   
-  # fetch - Global fetch API (Promise-based)
-  proc jsFetch(ctx: JSContextRef, function: JSObjectRef, thisObject: JSObjectRef, argCount: csize_t,
-               args: ptr JSValueRef, exception: ptr JSValueRef): JSValueRef {.cdecl.} =
+  proc httpDeleteWrapper(ctx: JSContextRef, thisVal: JSValueRef, argc: cint, argv: ptr JSValueRef): JSValueRef {.cdecl.} =
+    return httpDelete(ctx, thisVal, argc, argv)
+  
+  let deleteFunc = JS_NewCFunction(ctx, httpDeleteWrapper, "delete", 1)
+  discard JS_SetPropertyStr(ctx, httpObj, "delete", deleteFunc)
+  
+  # Install http module
+  var global = JS_GetGlobalObject(ctx)
+  discard JS_SetPropertyStr(ctx, global, "__http", httpObj)
+  JS_FreeValue(ctx, global)
+  
+  # Global fetch API
+  proc fetchWrapper(ctx: JSContextRef, thisVal: JSValueRef, argc: cint, argv: ptr JSValueRef): JSValueRef {.cdecl.} =
+    if argc < 1:
+      let err = JS_NewObject(ctx)
+      discard JS_SetPropertyStr(ctx, err, "name", JS_NewString(ctx, "Error"))
+      discard JS_SetPropertyStr(ctx, err, "message", JS_NewString(ctx, "fetch requires a URL"))
+      let rejectArgs = [err]
+      let global = JS_GetGlobalObject(ctx)
+      let promiseCtor = JS_GetPropertyStr(ctx, global, "Promise")
+      let rejectFunc = JS_GetPropertyStr(ctx, promiseCtor, "reject")
+      let result = JS_Call(ctx, rejectFunc, JS_NULL(), 1, addr rejectArgs[0])
+      JS_FreeValue(ctx, rejectFunc)
+      JS_FreeValue(ctx, promiseCtor)
+      JS_FreeValue(ctx, global)
+      JS_FreeValue(ctx, err)
+      return result
     
-    if argCount < 1:
-      let rejectCode = "Promise.reject(new Error('URL required'))"
-      return JS_Eval(ctx, rejectCode.cstring, rejectCode.len.csize_t, "<fetch>", JS_EVAL_TYPE_GLOBAL.int32)
+    let args = cast[ptr UncheckedArray[JSValue]](argv)
+    var cstr = JS_ToCString(ctx, args[0])
+    let url = if cstr != nil: $cstr else: ""
+    JS_FreeCString(ctx, cstr)
     
-    let urlStr = cast[ptr UncheckedArray[JSValueRef]](args)[0]
-    let urlJs = JSValueToStringCopy(ctx, urlStr, exception)
-    let url = urlJs.toString
-    JSStringRelease(urlJs)
-    
-    var requestMethod = "GET"
     var body = ""
+    var httpMethod = "GET"
     
-    # (Debug code removed)
-    
-    # Parse options if provided
-    if argCount >= 2:
-      let optsVal = cast[ptr UncheckedArray[JSValueRef]](args)[1]
-      
-      # Get method property
-      let methodProp = JS_GetPropertyStr(ctx, optsVal, "method")
+    if argc >= 2:
+      let opts = args[1]
+      let methodProp = JS_GetPropertyStr(ctx, opts, "method")
       if JS_IsUndefined(methodProp) == 0:
-        let methodCStr = JS_ToCString(ctx, methodProp)
-        if methodCStr != nil:
-          requestMethod = ($methodCStr).toUpperAscii()
-          JS_FreeCString(ctx, methodCStr)
+        var methodCstr = JS_ToCString(ctx, methodProp)
+        if methodCstr != nil:
+          httpMethod = $methodCstr
+          JS_FreeCString(ctx, methodCstr)
       JS_FreeValue(ctx, methodProp)
       
-      # Get body property
-      let bodyProp = JS_GetPropertyStr(ctx, optsVal, "body")
+      let bodyProp = JS_GetPropertyStr(ctx, opts, "body")
       if JS_IsUndefined(bodyProp) == 0:
-        let bodyCStr = JS_ToCString(ctx, bodyProp)
-        if bodyCStr != nil:
-          body = $bodyCStr
-          JS_FreeCString(ctx, bodyCStr)
+        var bodyCstr = JS_ToCString(ctx, bodyProp)
+        if bodyCstr != nil:
+          body = $bodyCstr
+          JS_FreeCString(ctx, bodyCstr)
       JS_FreeValue(ctx, bodyProp)
     
-    # (Debug code removed)
-    
-    return makeRequest(ctx, requestMethod, url, body)
+    let rtPtr = qjs_get_runtime_ptr_from_context(ctx)
+    let rt = Runtime(ctx: ctx, rt: rtPtr, baseDir: "")
+    return makeRequest(rt, ctx, httpMethod, url, body)
   
-  # Set global fetch function
-  let fetchName = "fetch".toJSString
-  let fetchFunc = JSObjectMakeFunctionWithCallback(ctx, fetchName, cast[pointer](jsFetch))
-  JSObjectSetProperty(ctx, httpObj, fetchName, fetchFunc.toJSValue, 0, cast[ptr JSValueRef](nil))
+  proc fetchCFunc(ctx: JSContextRef, thisVal: JSValueRef, argc: cint, argv: ptr JSValueRef): JSValueRef {.cdecl.} =
+    return fetchWrapper(ctx, thisVal, argc, argv)
   
-  # Also set fetch as global
-  var global = JS_GetGlobalObject(ctx)
-  var globalObj = cast[JSObjectRef](global.u.ptr_val)
-  JSObjectSetProperty(ctx, globalObj, fetchName, fetchFunc.toJSValue, 0, cast[ptr JSValueRef](nil))
+  let fetchFunc = JS_NewCFunction(ctx, fetchCFunc, "fetch", 2)
+  global = JS_GetGlobalObject(ctx)
+  discard JS_SetPropertyStr(ctx, global, "fetch", fetchFunc)
   JS_FreeValue(ctx, global)
-  JSStringRelease(fetchName)
   
-  runtime.setGlobal("http", http)
+  let initCode = "var http = __http;"
+  let initResult = JS_Eval(ctx, initCode.cstring, initCode.len.csize_t, "<http_init>", JS_EVAL_TYPE_GLOBAL.int32)
+  JS_FreeValue(ctx, initResult)
