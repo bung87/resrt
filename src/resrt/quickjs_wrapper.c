@@ -264,10 +264,55 @@ static char* get_dirname(const char* path) {
     return strdup(".");
 }
 
+/* Normalize a path by removing ./ and ../ components */
+static char* normalize_path(const char* path) {
+    char* result = malloc(strlen(path) + 1);
+    char* out = result;
+    const char* in = path;
+    
+    while (*in) {
+        /* Skip ./ */
+        if (in[0] == '.' && in[1] == '/') {
+            in += 2;
+            continue;
+        }
+        /* Handle ../ */
+        if (in[0] == '.' && in[1] == '.' && in[2] == '/') {
+            /* Go back one directory in output */
+            if (out > result) {
+                out--;  /* Skip trailing slash */
+                while (out > result && *(out-1) != '/') out--;
+            }
+            in += 3;
+            continue;
+        }
+        *out++ = *in++;
+    }
+    *out = '\0';
+    
+    /* Remove trailing slash */
+    if (out > result && *(out-1) == '/') {
+        *(out-1) = '\0';
+    }
+    
+    return result;
+}
+
 /* Resolve module path - looks in node_modules and handles relative paths */
 static char* resolve_module_path(const char* name, const char* from_dir) {
     const char* base = from_dir ? from_dir : g_base_dir;
     if (!base) return NULL;
+    
+    /* If it's already an absolute path, use it directly */
+    if (name[0] == '/') {
+        /* Verify the file exists */
+        FILE* f = fopen(name, "r");
+        if (f) {
+            fclose(f);
+            return strdup(name);
+        }
+        return NULL;
+    }
     
     /* Handle relative paths */
     if (name[0] == '.' && (name[1] == '/' || (name[1] == '.' && name[2] == '/'))) {
@@ -315,6 +360,105 @@ static char* resolve_module_path(const char* name, const char* from_dir) {
 
 /* Note: Module caching is done on the JS side in __moduleCache */
 /* We don't cache in C to avoid memory management issues with runtime shutdown */
+
+/* ==================== ES Module Support ==================== */
+
+/* Check if file should be treated as ES module */
+static int is_es_module(const char* path) {
+    /* Check for .mjs extension */
+    size_t len = strlen(path);
+    if (len > 4 && strcmp(path + len - 4, ".mjs") == 0) {
+        return 1;
+    }
+    /* Check for .js files that might be ES modules */
+    if (len > 3 && strcmp(path + len - 3, ".js") == 0) {
+        /* Could check for "type": "module" in package.json here */
+        /* For now, assume CommonJS for .js files */
+        return 0;
+    }
+    return 0;
+}
+
+/* Native ES module loader for QuickJS */
+static JSModuleDef* es_module_loader(JSContext* ctx, const char* module_name, void* opaque) {
+    (void)opaque;
+    
+    /* The module_name is already normalized by the normalizer */
+    /* Try to open it directly first */
+    FILE* f = fopen(module_name, "r");
+    if (f) {
+        fclose(f);
+    }
+    
+    /* Resolve the module path */
+    char* path = resolve_module_path(module_name, g_current_dir);
+    if (!path) {
+        JS_ThrowReferenceError(ctx, "Could not load module '%s'", module_name);
+        return NULL;
+    }
+    
+    /* Read file */
+    size_t code_len;
+    char* code = read_file(path, &code_len);
+    if (!code) {
+        free(path);
+        JS_ThrowReferenceError(ctx, "Could not read module '%s'", module_name);
+        return NULL;
+    }
+    
+    /* Save current directory and set new context */
+    char* saved_dir = g_current_dir;
+    g_current_dir = get_dirname(path);
+    
+    /* Compile as ES module */
+    JSValue func_val = JS_Eval(ctx, code, code_len, path, 
+                                JS_EVAL_TYPE_MODULE | JS_EVAL_FLAG_COMPILE_ONLY);
+    
+    free(code);
+    free(g_current_dir);
+    g_current_dir = saved_dir;
+    
+    if (JS_IsException(func_val)) {
+        free(path);
+        return NULL;
+    }
+    
+    /* The result is a function that returns the module object */
+    JSModuleDef* m = (JSModuleDef*)JS_VALUE_GET_PTR(func_val);
+    JS_FreeValue(ctx, func_val);  /* Just decrements ref count, module is kept */
+    
+    free(path);
+    return m;
+}
+
+/* Module name normalizer */
+static char* es_module_normalize(JSContext* ctx, const char* module_base_name,
+                                 const char* module_name, void* opaque) {
+    (void)ctx;
+    (void)opaque;
+    
+    /* Update current directory based on base name */
+    if (module_base_name && module_base_name[0]) {
+        if (g_current_dir) free(g_current_dir);
+        g_current_dir = get_dirname(module_base_name);
+    }
+    
+    char* path = resolve_module_path(module_name, g_current_dir);
+    if (!path) {
+        /* Return the original name if we can't resolve it */
+        return strdup(module_name);
+    }
+    
+    /* Normalize the path (remove ./ and ../) */
+    char* normalized = normalize_path(path);
+    free(path);
+    return normalized;
+}
+
+void qjs_setup_es_modules(JSContext* ctx) {
+    JSRuntime* rt = JS_GetRuntime(ctx);
+    JS_SetModuleLoaderFunc(rt, es_module_normalize, es_module_loader, NULL);
+}
 
 /* JS function: __loadModule(name, module, exports) */
 static JSValue js_load_module(JSContext* ctx, JSValueConst this_val, int argc, JSValueConst* argv) {
@@ -386,5 +530,63 @@ void qjs_setup_module_loader(JSContext* ctx) {
     JSValue global = JS_GetGlobalObject(ctx);
     JSValue load_fn = JS_NewCFunction(ctx, js_load_module, "__loadModule", 3);
     JS_SetPropertyStr(ctx, global, "__loadModule", load_fn);
+    JS_FreeValue(ctx, global);
+}
+
+/* Evaluate ES module - returns undefined on success or exception */
+JSValue qjs_eval_module(JSContext* ctx, const char* input, size_t len, const char* filename) {
+    /* Compile the module */
+    JSValue val = JS_Eval(ctx, input, len, filename, 
+                          JS_EVAL_TYPE_MODULE | JS_EVAL_FLAG_COMPILE_ONLY);
+    
+    if (JS_IsException(val)) {
+        return val;
+    }
+    
+    /* Instantiate and evaluate the module */
+    if (JS_ResolveModule(ctx, val) < 0) {
+        JS_FreeValue(ctx, val);
+        return JS_EXCEPTION;
+    }
+    
+    /* Evaluate module - returns promise or undefined */
+    JSValue ret = JS_EvalFunction(ctx, val);
+    return ret;
+}
+
+/* Dynamic import support */
+static JSValue js_dynamic_import(JSContext* ctx, JSValueConst this_val, int argc, JSValueConst* argv) {
+    if (argc < 1) {
+        return JS_ThrowTypeError(ctx, "import() requires a module specifier");
+    }
+    
+    const char* specifier = JS_ToCString(ctx, argv[0]);
+    if (!specifier) {
+        return JS_EXCEPTION;
+    }
+    
+    /* For now, return a Promise-like object - full Promise support needed */
+    /* This is a placeholder - real implementation needs Promise support */
+    JSValue result = JS_NewObject(ctx);
+    JSValue exports = js_load_module(ctx, this_val, argc, argv);
+    
+    if (JS_IsException(exports)) {
+        JS_FreeCString(ctx, specifier);
+        JS_FreeValue(ctx, result);
+        return exports;
+    }
+    
+    /* Store exports in the result object as 'default' and spread */
+    JS_SetPropertyStr(ctx, result, "default", exports);
+    
+    JS_FreeCString(ctx, specifier);
+    return result;
+}
+
+void qjs_setup_dynamic_import(JSContext* ctx) {
+    /* Add import() function - requires Promise support for full spec compliance */
+    JSValue global = JS_GetGlobalObject(ctx);
+    JSValue import_fn = JS_NewCFunction(ctx, js_dynamic_import, "__import", 1);
+    JS_SetPropertyStr(ctx, global, "__import", import_fn);
     JS_FreeValue(ctx, global);
 }

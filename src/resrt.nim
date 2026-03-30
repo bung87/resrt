@@ -58,7 +58,7 @@ proc runFile(filepath: string, debug: bool = false) =
     # Run the compiled JS
     runFile(jsPath, debug)
       
-  of ".js", ".mjs", ".bs.js":
+  of ".js", ".bs.js":
     if debug:
       echo &"[resrt] Running {filepath}..."
     
@@ -72,10 +72,33 @@ proc runFile(filepath: string, debug: bool = false) =
     rt.installFsModule()
     rt.installHttpModule()
     
-    # Read and execute file
+    # Read and execute file as CommonJS/Script
     try:
       let code = readFile(filepath)
       var result = rt.execute(code, filepath)
+      JS_FreeValue(rt.ctx, result)
+    except RuntimeError as e:
+      printError(e.msg)
+      quit(1)
+  
+  of ".mjs":
+    if debug:
+      echo &"[resrt] Running ES Module {filepath}..."
+    
+    # Create runtime with base directory
+    let baseDir = parentDir(absolutePath(filepath))
+    var rt = newRuntime(baseDir)
+    defer: rt.destroy()
+    
+    # Setup all modules
+    rt.installPrimitives()
+    rt.installFsModule()
+    rt.installHttpModule()
+    
+    # Read and execute file as ES Module
+    try:
+      let code = readFile(filepath)
+      var result = rt.executeModule(code, filepath)
       JS_FreeValue(rt.ctx, result)
     except RuntimeError as e:
       printError(e.msg)

@@ -45,7 +45,11 @@ proc newRuntime*(baseDir: string = getCurrentDir()): Runtime =
   qjs_set_base_dir(baseDir.cstring)
   qjs_setup_module_loader(result.ctx)
   
-  # Inject require() function
+  # Setup ES modules support
+  qjs_setup_es_modules(result.ctx)
+  qjs_setup_dynamic_import(result.ctx)
+  
+  # Inject require() function for CommonJS compatibility
   let requireCode = """
 var __moduleCache = {};
 function require(name) {
@@ -60,6 +64,22 @@ function require(name) {
 }
 """
   discard JS_Eval(result.ctx, requireCode.cstring, requireCode.len.csize_t, "<require>", JS_EVAL_TYPE_GLOBAL.int32)
+  
+  # Inject dynamic import() polyfill
+  let importCode = """
+// Dynamic import() polyfill - returns a Promise-like object
+var __import = function(specifier) {
+  return new Promise(function(resolve, reject) {
+    try {
+      var mod = require(specifier);
+      resolve({ default: mod, ...mod });
+    } catch (e) {
+      reject(e);
+    }
+  });
+};
+"""
+  discard JS_Eval(result.ctx, importCode.cstring, importCode.len.csize_t, "<import>", JS_EVAL_TYPE_GLOBAL.int32)
   
   # Setup global objects (exports, module, console)
   var global = JS_GetGlobalObject(result.ctx)
@@ -106,6 +126,20 @@ proc execute*(runtime: Runtime, code: string, sourceUrl: string = "<main>"): JSV
     JS_FreeValue(runtime.ctx, ex)
     JS_FreeValue(runtime.ctx, result)
     raise newException(RuntimeError, "JavaScript Error: " & errorMsg)
+
+proc executeModule*(runtime: Runtime, code: string, sourceUrl: string = "<module>"): JSValueRef =
+  ## Execute ES module code and return the namespace object
+  ## Supports import/export syntax
+  result = qjs_eval_module(runtime.ctx, code.cstring, code.len.csize_t, sourceUrl.cstring)
+  
+  if JS_IsException(result) != 0:
+    var ex = JS_GetException(runtime.ctx)
+    var msg = JS_ToCString(runtime.ctx, ex)
+    var errorMsg = if msg != nil: $msg else: "Unknown error"
+    JS_FreeCString(runtime.ctx, msg)
+    JS_FreeValue(runtime.ctx, ex)
+    JS_FreeValue(runtime.ctx, result)
+    raise newException(RuntimeError, "Module Error: " & errorMsg)
 
 proc setGlobal*(runtime: Runtime, name: string, value: JSValueRef) =
   ## Set a global variable

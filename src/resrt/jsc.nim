@@ -60,6 +60,7 @@ proc qjs_get_global_object*(ctx: ptr JSContext): JSValue {.importc.}
 
 # Stack size management
 proc JS_SetMaxStackSize*(rt: ptr JSRuntime, stack_size: csize_t) {.importc, header: headerquickjs.}
+proc JS_GetRuntime*(ctx: ptr JSContext): ptr JSRuntime {.importc, header: headerquickjs.}
 
 # Value creation
 proc qjs_new_object*(ctx: ptr JSContext): JSValue {.importc.}
@@ -107,6 +108,11 @@ proc qjs_setup_console*(ctx: ptr JSContext) {.importc.}
 # Module loader setup
 proc qjs_setup_module_loader*(ctx: ptr JSContext) {.importc.}
 proc qjs_set_base_dir*(dir: cstring) {.importc.}
+
+# ES Module support
+proc qjs_setup_es_modules*(ctx: ptr JSContext) {.importc.}
+proc qjs_eval_module*(ctx: ptr JSContext, input: cstring, len: csize_t, filename: cstring): JSValue {.importc.}
+proc qjs_setup_dynamic_import*(ctx: ptr JSContext) {.importc.}
 
 # Special values
 proc qjs_get_undefined*(): JSValue {.importc.}
