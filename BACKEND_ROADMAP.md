@@ -84,11 +84,13 @@ Goal: Build a lightweight, production-ready backend runtime for ReScript that co
 - [ ] Native addon loading
 - [x] Bytecode caching (40% faster subsequent runs)
 
-## Phase 8: Database & Network
+## Phase 8: Database & Network (External/Future)
 - [x] TCP sockets ✅
 - [ ] UDP sockets (future)
 - [ ] TLS/SSL full support
-- [ ] Database drivers (PostgreSQL, SQLite)
+- [ ] Database drivers via npm: `npm install pg sqlite3 mongodb`
+
+**Note:** Database drivers are intentionally excluded from core runtime. Users can install them via npm and use with `require()`. This keeps the runtime lean (<2MB) and focused.
 
 ## Phase 9: Production Features (Future)
 - [ ] Cluster mode
