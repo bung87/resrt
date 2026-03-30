@@ -4,7 +4,7 @@
 ## QuickJS instead of V8/Node.js or JavaScriptCore.
 
 import std/[os, strutils, strformat]
-import resrt/[runtime, primitives, fs, http, compiler]
+import resrt/[runtime, primitives, fs, http, http_server, compiler]
 
 const 
   Version = "0.4.0-quickjs"
@@ -71,12 +71,15 @@ proc runFile(filepath: string, debug: bool = false) =
     rt.installPrimitives()
     rt.installFsModule()
     rt.installHttpModule()
+    rt.installHttpServer()
     
     # Read and execute file as CommonJS/Script
     try:
       let code = readFile(filepath)
       var result = rt.execute(code, filepath)
       JS_FreeValue(rt.ctx, result)
+      # Run event loop if HTTP servers are active
+      rt.runHttpServerLoop()
     except RuntimeError as e:
       printError(e.msg)
       quit(1)
@@ -94,12 +97,15 @@ proc runFile(filepath: string, debug: bool = false) =
     rt.installPrimitives()
     rt.installFsModule()
     rt.installHttpModule()
+    rt.installHttpServer()
     
     # Read and execute file as ES Module
     try:
       let code = readFile(filepath)
       var result = rt.executeModule(code, filepath)
       JS_FreeValue(rt.ctx, result)
+      # Run event loop if HTTP servers are active
+      rt.runHttpServerLoop()
     except RuntimeError as e:
       printError(e.msg)
       quit(1)
@@ -122,6 +128,7 @@ proc runInline(code: string, debug: bool = false) =
   rt.installPrimitives()
   rt.installFsModule()
   rt.installHttpModule()
+  rt.installHttpServer()
   
   # Execute code
   try:
