@@ -114,6 +114,10 @@ proc qjs_setup_es_modules*(ctx: ptr JSContext) {.importc.}
 proc qjs_eval_module*(ctx: ptr JSContext, input: cstring, len: csize_t, filename: cstring): JSValue {.importc.}
 proc qjs_setup_dynamic_import*(ctx: ptr JSContext) {.importc.}
 
+# Promise job processing
+proc qjs_execute_pending_jobs*(rt: ptr JSRuntime): cint {.importc.}
+proc qjs_is_job_pending*(rt: ptr JSRuntime): cint {.importc.}
+
 # Special values
 proc qjs_get_undefined*(): JSValue {.importc.}
 proc qjs_get_null*(): JSValue {.importc.}

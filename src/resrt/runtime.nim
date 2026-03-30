@@ -114,6 +114,11 @@ proc destroy*(runtime: Runtime) =
   # JS_FreeContext(runtime.ctx)
   # JS_FreeRuntime(runtime.rt)
 
+proc executePendingJobs*(runtime: Runtime): int =
+  ## Execute all pending promise jobs and return count executed
+  ## Call this after script execution to resolve promises
+  return qjs_execute_pending_jobs(runtime.rt).int
+
 proc execute*(runtime: Runtime, code: string, sourceUrl: string = "<main>"): JSValueRef =
   ## Execute JavaScript code and return the result
   result = JS_Eval(runtime.ctx, code.cstring, cast[csize_t](code.len), sourceUrl.cstring, JS_EVAL_TYPE_GLOBAL.int32)
@@ -126,6 +131,9 @@ proc execute*(runtime: Runtime, code: string, sourceUrl: string = "<main>"): JSV
     JS_FreeValue(runtime.ctx, ex)
     JS_FreeValue(runtime.ctx, result)
     raise newException(RuntimeError, "JavaScript Error: " & errorMsg)
+  
+  # Execute any pending promise jobs (e.g., Promise.then callbacks)
+  discard runtime.executePendingJobs()
 
 proc executeModule*(runtime: Runtime, code: string, sourceUrl: string = "<module>"): JSValueRef =
   ## Execute ES module code and return the namespace object
@@ -140,6 +148,9 @@ proc executeModule*(runtime: Runtime, code: string, sourceUrl: string = "<module
     JS_FreeValue(runtime.ctx, ex)
     JS_FreeValue(runtime.ctx, result)
     raise newException(RuntimeError, "Module Error: " & errorMsg)
+  
+  # Execute any pending promise jobs
+  discard runtime.executePendingJobs()
 
 proc setGlobal*(runtime: Runtime, name: string, value: JSValueRef) =
   ## Set a global variable

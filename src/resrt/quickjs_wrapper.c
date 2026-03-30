@@ -116,8 +116,6 @@ int qjs_is_exception(JSValue v) {
     return JS_IsException(v);
 }
 
-/* Strict equality is complex - skip for now */
-
 /* Type conversion */
 int qjs_to_int32(JSContext* ctx, int32_t* pres, JSValue val) {
     return JS_ToInt32(ctx, pres, val);
@@ -216,6 +214,9 @@ void qjs_setup_console(JSContext* ctx) {
 /* Module loading support */
 #include <stdlib.h>
 #include <string.h>
+
+/* Forward declarations */
+static JSValue js_load_module(JSContext* ctx, JSValueConst this_val, int argc, JSValueConst* argv);
 
 /* Read file contents */
 static char* read_file(const char* filename, size_t* out_len) {
@@ -460,6 +461,88 @@ void qjs_setup_es_modules(JSContext* ctx) {
     JS_SetModuleLoaderFunc(rt, es_module_normalize, es_module_loader, NULL);
 }
 
+/* Evaluate ES module - returns undefined on success or exception */
+JSValue qjs_eval_module(JSContext* ctx, const char* input, size_t len, const char* filename) {
+    /* Compile the module */
+    JSValue val = JS_Eval(ctx, input, len, filename, 
+                          JS_EVAL_TYPE_MODULE | JS_EVAL_FLAG_COMPILE_ONLY);
+    
+    if (JS_IsException(val)) {
+        return val;
+    }
+    
+    /* Instantiate and evaluate the module */
+    if (JS_ResolveModule(ctx, val) < 0) {
+        JS_FreeValue(ctx, val);
+        return JS_EXCEPTION;
+    }
+    
+    /* Evaluate module - returns promise or undefined */
+    JSValue ret = JS_EvalFunction(ctx, val);
+    return ret;
+}
+
+/* Dynamic import support */
+static JSValue js_dynamic_import(JSContext* ctx, JSValueConst this_val, int argc, JSValueConst* argv) {
+    if (argc < 1) {
+        return JS_ThrowTypeError(ctx, "import() requires a module specifier");
+    }
+    
+    const char* specifier = JS_ToCString(ctx, argv[0]);
+    if (!specifier) {
+        return JS_EXCEPTION;
+    }
+    
+    /* For now, return a Promise-like object - full Promise support needed */
+    /* This is a placeholder - real implementation needs Promise support */
+    JSValue result = JS_NewObject(ctx);
+    JSValue exports = js_load_module(ctx, this_val, argc, argv);
+    
+    if (JS_IsException(exports)) {
+        JS_FreeCString(ctx, specifier);
+        JS_FreeValue(ctx, result);
+        return exports;
+    }
+    
+    /* Store exports in the result object as 'default' and spread */
+    JS_SetPropertyStr(ctx, result, "default", exports);
+    
+    JS_FreeCString(ctx, specifier);
+    return result;
+}
+
+void qjs_setup_dynamic_import(JSContext* ctx) {
+    /* Add import() function - requires Promise support for full spec compliance */
+    JSValue global = JS_GetGlobalObject(ctx);
+    JSValue import_fn = JS_NewCFunction(ctx, js_dynamic_import, "__import", 1);
+    JS_SetPropertyStr(ctx, global, "__import", import_fn);
+    JS_FreeValue(ctx, global);
+}
+
+/* ==================== Promise Job Processing ==================== */
+
+/* Execute all pending promise jobs */
+int qjs_execute_pending_jobs(JSRuntime* rt) {
+    int executed = 0;
+    JSContext* ctx = NULL;
+    
+    while (JS_IsJobPending(rt)) {
+        int err = JS_ExecutePendingJob(rt, &ctx);
+        if (err < 0) {
+            /* Exception occurred - you may want to handle it */
+            break;
+        }
+        executed++;
+    }
+    
+    return executed;
+}
+
+/* Check if there are pending promise jobs */
+int qjs_is_job_pending(JSRuntime* rt) {
+    return JS_IsJobPending(rt);
+}
+
 /* JS function: __loadModule(name, module, exports) */
 static JSValue js_load_module(JSContext* ctx, JSValueConst this_val, int argc, JSValueConst* argv) {
     if (argc < 1) {
@@ -530,63 +613,5 @@ void qjs_setup_module_loader(JSContext* ctx) {
     JSValue global = JS_GetGlobalObject(ctx);
     JSValue load_fn = JS_NewCFunction(ctx, js_load_module, "__loadModule", 3);
     JS_SetPropertyStr(ctx, global, "__loadModule", load_fn);
-    JS_FreeValue(ctx, global);
-}
-
-/* Evaluate ES module - returns undefined on success or exception */
-JSValue qjs_eval_module(JSContext* ctx, const char* input, size_t len, const char* filename) {
-    /* Compile the module */
-    JSValue val = JS_Eval(ctx, input, len, filename, 
-                          JS_EVAL_TYPE_MODULE | JS_EVAL_FLAG_COMPILE_ONLY);
-    
-    if (JS_IsException(val)) {
-        return val;
-    }
-    
-    /* Instantiate and evaluate the module */
-    if (JS_ResolveModule(ctx, val) < 0) {
-        JS_FreeValue(ctx, val);
-        return JS_EXCEPTION;
-    }
-    
-    /* Evaluate module - returns promise or undefined */
-    JSValue ret = JS_EvalFunction(ctx, val);
-    return ret;
-}
-
-/* Dynamic import support */
-static JSValue js_dynamic_import(JSContext* ctx, JSValueConst this_val, int argc, JSValueConst* argv) {
-    if (argc < 1) {
-        return JS_ThrowTypeError(ctx, "import() requires a module specifier");
-    }
-    
-    const char* specifier = JS_ToCString(ctx, argv[0]);
-    if (!specifier) {
-        return JS_EXCEPTION;
-    }
-    
-    /* For now, return a Promise-like object - full Promise support needed */
-    /* This is a placeholder - real implementation needs Promise support */
-    JSValue result = JS_NewObject(ctx);
-    JSValue exports = js_load_module(ctx, this_val, argc, argv);
-    
-    if (JS_IsException(exports)) {
-        JS_FreeCString(ctx, specifier);
-        JS_FreeValue(ctx, result);
-        return exports;
-    }
-    
-    /* Store exports in the result object as 'default' and spread */
-    JS_SetPropertyStr(ctx, result, "default", exports);
-    
-    JS_FreeCString(ctx, specifier);
-    return result;
-}
-
-void qjs_setup_dynamic_import(JSContext* ctx) {
-    /* Add import() function - requires Promise support for full spec compliance */
-    JSValue global = JS_GetGlobalObject(ctx);
-    JSValue import_fn = JS_NewCFunction(ctx, js_dynamic_import, "__import", 1);
-    JS_SetPropertyStr(ctx, global, "__import", import_fn);
     JS_FreeValue(ctx, global);
 }
