@@ -152,6 +152,16 @@ proc execute*(runtime: Runtime, code: string, sourceUrl: string = "<main>", useC
     var msg = JS_ToCString(runtime.ctx, ex)
     var errorMsg = if msg != nil: $msg else: "Unknown error"
     JS_FreeCString(runtime.ctx, msg)
+    
+    # Try to get stack trace
+    let stackProp = JS_GetPropertyStr(runtime.ctx, ex, "stack")
+    if JS_IsUndefined(stackProp) == 0:
+      var stackMsg = JS_ToCString(runtime.ctx, stackProp)
+      if stackMsg != nil:
+        errorMsg = errorMsg & "\n" & $stackMsg
+        JS_FreeCString(runtime.ctx, stackMsg)
+      JS_FreeValue(runtime.ctx, stackProp)
+    
     JS_FreeValue(runtime.ctx, ex)
     JS_FreeValue(runtime.ctx, result)
     raise newException(RuntimeError, "JavaScript Error: " & errorMsg)
@@ -169,6 +179,16 @@ proc executeModule*(runtime: Runtime, code: string, sourceUrl: string = "<module
     var msg = JS_ToCString(runtime.ctx, ex)
     var errorMsg = if msg != nil: $msg else: "Unknown error"
     JS_FreeCString(runtime.ctx, msg)
+    
+    # Try to get stack trace
+    let stackProp = JS_GetPropertyStr(runtime.ctx, ex, "stack")
+    if JS_IsUndefined(stackProp) == 0:
+      var stackMsg = JS_ToCString(runtime.ctx, stackProp)
+      if stackMsg != nil:
+        errorMsg = errorMsg & "\n" & $stackMsg
+        JS_FreeCString(runtime.ctx, stackMsg)
+      JS_FreeValue(runtime.ctx, stackProp)
+    
     JS_FreeValue(runtime.ctx, ex)
     JS_FreeValue(runtime.ctx, result)
     raise newException(RuntimeError, "Module Error: " & errorMsg)

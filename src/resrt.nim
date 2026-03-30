@@ -33,7 +33,26 @@ proc printVersion() =
   echo "Written in Nim"
 
 proc printError(msg: string) =
-  stderr.writeLine &"[resrt] Error: {msg}"
+  ## Print error message with helpful formatting
+  when defined(windows):
+    stderr.writeLine &"[resrt] Error: {msg}"
+  else:
+    # Use ANSI colors on Unix-like systems
+    stderr.writeLine &"\e[31m[resrt] Error:\e[0m {msg}"
+
+proc printWarning(msg: string) =
+  ## Print warning message
+  when defined(windows):
+    stderr.writeLine &"[resrt] Warning: {msg}"
+  else:
+    stderr.writeLine &"\e[33m[resrt] Warning:\e[0m {msg}"
+
+proc printSuccess(msg: string) =
+  ## Print success message
+  when defined(windows):
+    echo &"[resrt] {msg}"
+  else:
+    echo &"\e[32m[resrt]\e[0m {msg}"
 
 proc runFile(filepath: string, debug: bool = false) =
   ## Run a .res or .js file
