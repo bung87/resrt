@@ -187,10 +187,10 @@ server.listen(3000, () => {
 - [x] HTTP server
 - [x] HTTP client
 
-### P1 (Should Have) - In Progress
-- [ ] Environment variables
-- [ ] Process arguments
-- [ ] TCP sockets
+### P1 (Should Have) - Mostly Done
+- [x] Environment variables ✅
+- [x] Process arguments ✅
+- [ ] TCP sockets (next)
 - [ ] Child processes
 
 ### P2 (Nice to Have)
