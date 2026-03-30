@@ -121,7 +121,7 @@ proc installFsModule*(runtime: Runtime) =
   proc readdirSync(ctx: JSContextRef, function: JSObjectRef, thisObject: JSObjectRef, argCount: csize_t,
                    args: ptr JSValueRef, exception: ptr JSValueRef): JSValueRef {.cdecl.} =
     if argCount < 1:
-      return cast[JSValueRef](JSObjectMakeArray(ctx, 0, cast[ptr JSValueRef](nil), exception))
+      return JSObjectMakeArray(ctx, 0, cast[ptr JSValueRef](nil), exception).toJSValue
     
     let pathStr = cast[ptr UncheckedArray[JSValueRef]](args)[0]
     let pathJs = JSValueToStringCopy(ctx, pathStr, exception)
@@ -129,8 +129,7 @@ proc installFsModule*(runtime: Runtime) =
     JSStringRelease(pathJs)
     
     try:
-      let entries = getCurrentDir() / path
-      let files = toSeq(walkDir(entries))
+      let files = toSeq(walkDir(path))
       let arr = JSObjectMakeArray(ctx, 0, cast[ptr JSValueRef](nil), exception)
       
       for i, file in files:
@@ -140,9 +139,9 @@ proc installFsModule*(runtime: Runtime) =
         JSObjectSetPropertyAtIndex(ctx, arr, cuint(i), jsStr, exception)
         JSStringRelease(jsName)
       
-      return cast[JSValueRef](arr)
+      return arr.toJSValue
     except:
-      return cast[JSValueRef](JSObjectMakeArray(ctx, 0, cast[ptr JSValueRef](nil), exception))
+      return JSObjectMakeArray(ctx, 0, cast[ptr JSValueRef](nil), exception).toJSValue
   
   let rdsName = "readdirSync".toJSString
   let rdsFunc = JSObjectMakeFunctionWithCallback(ctx, rdsName, cast[pointer](readdirSync))
